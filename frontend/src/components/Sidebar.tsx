@@ -9,7 +9,7 @@ import { useAuth } from "../pages/Login/AuthContext";
 import NotificacaoIcon from './NotificacaoIcon';
 import { filtrarRotasPesquisa, type RotaPesquisa } from './sidebarRotas';
 
-import logoFazenda from "../assets/img/logo-FazendaLageado.svg";
+import logoFazenda from "../assets/img/logo-FazendaLageado.webp";
 import logoDefaultPerfil from "../assets/img/defaultPerfil-Man1.svg";
 
 const Sidebar = () => {

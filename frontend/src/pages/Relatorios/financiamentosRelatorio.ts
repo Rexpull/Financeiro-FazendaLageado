@@ -222,6 +222,60 @@ export function textoParcelas(c: Pick<ContratoRelatorioFinanciamentos, 'parcelas
 	return `${c.parcelasAbertas} de ${total} ${total === 1 ? 'parcela' : 'parcelas'} a vencer`;
 }
 
+/** One unpaid parcela with its contract: a row of the "Vencimentos" list behind a bar of "Compromissos financeiros". */
+export type VencimentoParcela = { contrato: ContratoRelatorioFinanciamentos; idParcela: number; numParcela: number; data: string; valor: number };
+
+/**
+ * Unpaid parcelas of the contracts whose due date starts with `prefixo` ('2026-12' = that month, '2026' = that
+ * year, '' = every one): the same parcelas a bar of "Compromissos financeiros" adds up. Oldest first.
+ */
+export function vencimentosDe(linhas: LinhaContrato[], prefixo: string): VencimentoParcela[] {
+	const lista: VencimentoParcela[] = [];
+	for (const { contrato } of linhas) {
+		for (const p of contrato.parcelas) {
+			const data = String(p.dt_vencimento ?? '').slice(0, 10);
+			if (p.status === 'Liquidado' || !data.startsWith(prefixo)) continue;
+			lista.push({ contrato, idParcela: p.idParcela, numParcela: p.numParcela, data, valor: p.valor });
+		}
+	}
+	return ordenarVencimentos(lista, { coluna: 'data', desc: false });
+}
+
+export type ColunaVencimento = 'data' | 'contrato' | 'tomador' | 'credor' | 'taxa' | 'garantia' | 'valor';
+export type OrdemVencimento = { coluna: ColunaVencimento; desc: boolean };
+
+/** Sorted copy; ties by due date, then contract number and parcela. Empty taxa / garantia go last either way. */
+export function ordenarVencimentos(lista: VencimentoParcela[], { coluna, desc }: OrdemVencimento): VencimentoParcela[] {
+	const texto = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { numeric: true, sensitivity: 'base' });
+	const chave = (v: VencimentoParcela): number | string | null => {
+		switch (coluna) {
+			case 'contrato':
+				return v.contrato.numeroContrato || '';
+			case 'tomador':
+				return v.contrato.tomador || '';
+			case 'credor':
+				return v.contrato.credor || '';
+			case 'taxa':
+				return v.contrato.taxaJurosAnual ?? null;
+			case 'garantia':
+				return v.contrato.numeroGarantia || null;
+			case 'valor':
+				return v.valor;
+			default:
+				return v.data;
+		}
+	};
+	const desempate = (a: VencimentoParcela, b: VencimentoParcela) =>
+		a.data.localeCompare(b.data) || texto(a.contrato.numeroContrato || '', b.contrato.numeroContrato || '') || a.numParcela - b.numParcela;
+	return [...lista].sort((a, b) => {
+		const ka = chave(a);
+		const kb = chave(b);
+		if (ka === null || kb === null) return ka === kb ? desempate(a, b) : ka === null ? 1 : -1;
+		const c = typeof ka === 'number' && typeof kb === 'number' ? ka - kb : texto(String(ka), String(kb));
+		return (desc ? -c : c) || desempate(a, b);
+	});
+}
+
 export type ColunaOrdem = 'contrato' | 'tomador' | 'valor' | 'vencer' | 'valorContrato' | 'data';
 export type Ordem = { coluna: ColunaOrdem; desc: boolean };
 

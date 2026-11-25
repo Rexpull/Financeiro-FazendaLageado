@@ -351,8 +351,15 @@ const RelatorioFinanciamentos: React.FC = () => {
 
 	const graficoCompromissos = (d: RelatorioFinanciamentosData) => {
 		const modo = pref.compromissos;
-		const abrirCompromissos = (refs: ValorContratoFinanciamento[], quando: string) =>
-			abrir({ titulo: `Compromissos financeiros — ${quando}`, dica: `Parcelas não pagas que vencem em ${quando} (inclui as vencidas).`, colunaValor: `Vence em ${quando}`, refs });
+		// `prefixo`: start of the due dates of the bar ('2026-12' a month, '2026' a year, '' all), for the list by due date
+		const abrirCompromissos = (refs: ValorContratoFinanciamento[], quando: string, prefixo: string) =>
+			abrir({
+				titulo: `Compromissos financeiros — ${quando}`,
+				dica: `Parcelas não pagas que vencem em ${quando} (inclui as vencidas).`,
+				colunaValor: `Vence em ${quando}`,
+				refs,
+				vencimentos: { prefixo, hoje: d.hoje },
+			});
 		const ca = d.graficos.compromissosDoAno;
 		const cpa = d.graficos.compromissosPorAno;
 		const anoHoje = Number(d.hoje.slice(0, 4));
@@ -392,13 +399,13 @@ const RelatorioFinanciamentos: React.FC = () => {
 						<ValorLink
 							rotulo={`Total de ${ca.ano}`}
 							valor={totalAno}
-							onClick={() => abrirCompromissos(somarPorContrato(ca.meses.map((m) => m.contratos)), String(ca.ano))}
+							onClick={() => abrirCompromissos(somarPorContrato(ca.meses.map((m) => m.contratos)), String(ca.ano), String(ca.ano))}
 						/>
 					) : (
 						<ValorLink
 							rotulo="Saldo devedor"
 							valor={totalPorAno}
-							onClick={() => abrirCompromissos(somarPorContrato(cpa.map((a) => a.contratos)), 'todos os anos')}
+							onClick={() => abrirCompromissos(somarPorContrato(cpa.map((a) => a.contratos)), 'todos os anos', '')}
 						/>
 					)}
 				</div>
@@ -408,7 +415,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 						series={[{ name: 'Parcelas a pagar', data: ca.meses.map((m) => m.valor) }]}
 						cores={[CORES.compromissos]}
 						vazio={`Nenhuma parcela a pagar em ${ca.ano}.`}
-						onClickBarra={(_s, i) => ca.meses[i] && abrirCompromissos(ca.meses[i].contratos, `${MESES_CURTOS[i]}/${ca.ano}`)}
+						onClickBarra={(_s, i) => ca.meses[i] && abrirCompromissos(ca.meses[i].contratos, `${MESES_CURTOS[i]}/${ca.ano}`, `${ca.ano}-${String(i + 1).padStart(2, '0')}`)}
 					/>
 				) : (
 					<>
@@ -418,7 +425,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 							cores={cpa.map((a) => (a.ano < anoHoje ? CORES.atraso : CORES.compromissos))}
 							corPorBarra
 							vazio="Nenhuma parcela a pagar."
-							onClickBarra={(_s, i) => cpa[i] && abrirCompromissos(cpa[i].contratos, String(cpa[i].ano))}
+							onClickBarra={(_s, i) => cpa[i] && abrirCompromissos(cpa[i].contratos, String(cpa[i].ano), String(cpa[i].ano))}
 						/>
 						{temAtraso && <p className="text-xs text-red-700 px-1 mt-1">Em vermelho: parcelas de anos anteriores ainda não pagas.</p>}
 					</>

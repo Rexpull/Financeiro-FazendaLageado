@@ -81,3 +81,24 @@ export async function salvarContratoComParcelas(estado: EstadoSalvamento, servic
 
 	return instantaneo();
 }
+
+/**
+ * "Novo credor" in the contract form (asked by the client on 25/11/2026): a creditor that is not registered
+ * yet is created there as a pessoa. Returns the existing pessoa when the name is already registered (so the
+ * same creditor is never duplicated), the error to show, or the pessoa to create.
+ */
+export type NovoCredor =
+	| { acao: 'usar'; pessoa: { id: number; nome: string } }
+	| { acao: 'criar'; pessoa: { nome: string; tipo: 'fisica' | 'juridica' } }
+	| { acao: 'erro'; erro: string };
+
+const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+export function prepararNovoCredor(nome: string, tipo: 'fisica' | 'juridica', pessoas: Array<{ id: number; nome: string }>): NovoCredor {
+	const limpo = nome.replace(/\s+/g, ' ').trim();
+	if (limpo.length < 2) return { acao: 'erro', erro: 'Informe o nome do credor.' };
+	if (limpo.length > 255) return { acao: 'erro', erro: 'O nome do credor pode ter até 255 caracteres.' };
+	const existente = pessoas.find((p) => semAcento(p.nome) === semAcento(limpo));
+	if (existente) return { acao: 'usar', pessoa: existente };
+	return { acao: 'criar', pessoa: { nome: limpo, tipo } };
+}

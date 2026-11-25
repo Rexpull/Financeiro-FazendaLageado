@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
 	anosDashboard,
+	opcoesGranularidade,
 	emMilhares,
 	intervaloMes,
 	intervaloPeriodo,
@@ -103,5 +104,12 @@ describe('intervaloPeriodo (filtro do Relatório de financiamentos)', () => {
 	it('últimos 12 meses terminam no mês atual e um mês do ano escolhido', () => {
 		expect(intervaloPeriodo(2024, '12m', hoje)).toMatchObject({ inicio: '2025-11-01', fim: '2026-11-01', rotulo: 'Últimos 12 meses (Nov/2025 a Out/2026)' });
 		expect(intervaloPeriodo(2026, 'm7', hoje)).toMatchObject({ inicio: '2026-07-01', fim: '2026-08-01', rotulo: 'Julho de 2026' });
+	});
+});
+
+describe('opcoesGranularidade', () => {
+	it('"Resultado consolidado" offers no single month; the other tabs keep it', () => {
+		expect(opcoesGranularidade(true).map((o) => o.valor)).toEqual(['trimestre', 'semestre', 'ano']);
+		expect(opcoesGranularidade(false).map((o) => o.valor)).toEqual(['mes', 'trimestre', 'semestre', 'ano']);
 	});
 });

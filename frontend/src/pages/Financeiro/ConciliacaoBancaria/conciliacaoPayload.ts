@@ -223,3 +223,23 @@ export function ratearPercentuaisNoValor(porcentagens: number[], valorMovimento:
 		total
 	).map((l) => l.valor);
 }
+
+/**
+ * "Novo Financiamento" opened from several selected lines: one loan that came in more than one credit (asked
+ * by the client on 25/11/2026). The contract starts with the SUM of the lines and the date of the first one;
+ * after it is saved every selected line is linked to it.
+ */
+export function dadosNovoContratoDoLote(movimentos: Array<Pick<MovimentoBancario, 'valor' | 'dtMovimento'>>): {
+	valor: string;
+	dataContrato: string;
+	observacao: string;
+} {
+	const centavos = movimentos.reduce((s, m) => s + Math.round(Math.abs(Number(m.valor) || 0) * 100), 0);
+	const datas = movimentos.map((m) => String(m.dtMovimento ?? '').slice(0, 10)).filter(Boolean).sort();
+	const total = (centavos / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+	return {
+		valor: (centavos / 100).toFixed(2).replace('.', ','),
+		dataContrato: datas[0] ?? '',
+		observacao: `Conciliação Bancária: ${movimentos.length} lançamentos no valor total de ${total}`,
+	};
+}

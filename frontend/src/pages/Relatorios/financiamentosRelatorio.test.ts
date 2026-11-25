@@ -9,6 +9,8 @@ import {
 	lerPreferencias,
 	linhasDe,
 	ordenarLinhas,
+	ordenarVencimentos,
+	vencimentosDe,
 	planilhasExcel,
 	preferenciasPadrao,
 	proximosMeses,
@@ -18,6 +20,7 @@ import {
 	situacaoLiquidado,
 	textoParcelas,
 } from './financiamentosRelatorio';
+import { montarRelatorioFinanciamentos, type ContratoRow, type ParcelaRow } from '../../../../backend/src/utils/relatorioFinanciamentos';
 
 const contrato = (c: Partial<ContratoRelatorioFinanciamentos> & Pick<ContratoRelatorioFinanciamentos, 'idFinanciamento'>): ContratoRelatorioFinanciamentos => ({
 	numeroContrato: `C-${c.idFinanciamento}`,
@@ -236,5 +239,62 @@ describe('lerPreferencias', () => {
 		expect(algumFiltroEmUso({})).toBe(false);
 		expect(lerPreferencias(JSON.stringify({ visao: "emAtraso", refinos: { faixaJuros: "sem" } }), 2026)).toMatchObject({ visao: "emAtraso", refinos: { faixaJuros: "sem" } });
 		expect(lerPreferencias(JSON.stringify({ visao: 'outra', periodo: 'm13', ano: 1800 }), 2026)).toMatchObject({ visao: 'ativos', periodo: 'ano', ano: 2026 });
+	});
+});
+
+describe('vencimentosDe / ordenarVencimentos (lista por vencimento dos compromissos)', () => {
+	const parcela = (idParcela: number, dt_vencimento: string, valor: number, status = 'Aberto') => ({ idParcela, numParcela: idParcela, valor, dt_vencimento, status });
+	const bb = contrato({ idFinanciamento: 1, numeroContrato: 'BB-10', credor: 'Banco do Brasil', taxaJurosAnual: 8.5, numeroGarantia: '1234', parcelas: [parcela(1, '2026-12-15', 1000), parcela(2, '2027-01-15 00:00:00', 2000), parcela(3, '2026-11-15', 500, 'Liquidado')] });
+	const tair = contrato({ idFinanciamento: 2, numeroContrato: 'Tair', credor: 'Tair', tomador: 'RLF', taxaJurosAnual: undefined, numeroGarantia: undefined, parcelas: [parcela(4, '2026-12-01', 300, 'Vencido'), parcela(5, '2026-12-20', 700)] });
+	const linhas = [{ contrato: bb, valor: 0 }, { contrato: tair, valor: 0 }];
+	const ids = (l: Array<{ idParcela: number }>) => l.map((v) => v.idParcela);
+
+	it('only the unpaid parcelas that fall due in the month, the year or any time, oldest first', () => {
+		expect(ids(vencimentosDe(linhas, '2026-12'))).toEqual([4, 1, 5]);
+		expect(ids(vencimentosDe(linhas, '2026'))).toEqual([4, 1, 5]);
+		expect(ids(vencimentosDe(linhas, '2027'))).toEqual([2]);
+		expect(ids(vencimentosDe(linhas, ''))).toEqual([4, 1, 5, 2]);
+		expect(vencimentosDe(linhas, '2027')[0]).toMatchObject({ data: '2027-01-15', valor: 2000, contrato: bb });
+	});
+
+	it('sorts by any column; a contract without taxa or garantia goes last in both directions', () => {
+		const todos = vencimentosDe(linhas, '');
+		expect(ids(ordenarVencimentos(todos, { coluna: 'data', desc: true }))).toEqual([2, 5, 1, 4]);
+		expect(ids(ordenarVencimentos(todos, { coluna: 'valor', desc: true }))).toEqual([2, 1, 5, 4]);
+		expect(ids(ordenarVencimentos(todos, { coluna: 'credor', desc: false }))).toEqual([1, 2, 4, 5]);
+		expect(ids(ordenarVencimentos(todos, { coluna: 'tomador', desc: true }))).toEqual([4, 5, 1, 2]);
+		expect(ids(ordenarVencimentos(todos, { coluna: 'taxa', desc: true }))).toEqual([1, 2, 4, 5]);
+		expect(ids(ordenarVencimentos(todos, { coluna: 'taxa', desc: false }))).toEqual([1, 2, 4, 5]);
+		expect(ids(ordenarVencimentos(todos, { coluna: 'garantia', desc: false }))).toEqual([1, 2, 4, 5]);
+	});
+});
+
+describe('lista por vencimento × barras de "Compromissos financeiros" (mesma conta do servidor)', () => {
+	const HOJE = '2026-11-25';
+	const linhaContrato = (id: number, extra: Partial<ContratoRow> = {}): ContratoRow => ({
+		id, numeroContrato: `C-${id}`, responsavel: 'GFS', idBanco: 1, banco: 'Sicredi', modalidade: 'CUSTEIO', taxaJurosAnual: 9, totalJuros: 0, dataContrato: '2025-01-10', valor: 10000, ...extra,
+	});
+	let n = 0;
+	const p = (idFinanciamento: number, valor: number, dt_vencimento: string, status: ParcelaRow['status'] = 'Aberto', dt_liquidacao: string | null = null): ParcelaRow =>
+		({ id: ++n, idFinanciamento, numParcela: n, valor, status, dt_vencimento, dt_liquidacao });
+	const parcelas = [
+		p(1, 1000.1, '2025-08-10', 'Vencido'), p(1, 1000.2, '2026-11-10', 'Liquidado', '2026-11-09'), p(1, 1000.3, '2026-12-10'), p(1, 1000.4, '2027-12-10 00:00:00'),
+		p(2, 500, '2026-12-01'), p(2, 500.55, '2026-12-31'), p(2, 700, '2026-03-05', 'Vencido'), p(3, 250, '2028-01-20'),
+	];
+	const rel = montarRelatorioFinanciamentos([linhaContrato(1), linhaContrato(2, { pessoa: 'Tair', idBanco: null, banco: null }), linhaContrato(3)], parcelas, { ano: 2026 }, HOJE);
+	const dadosRel = rel as unknown as RelatorioFinanciamentosData;
+	const soma = (refs: Array<{ idFinanciamento: number; valor: number }>, prefixo: string) => somaValores(vencimentosDe(linhasDe(dadosRel.contratos, refs), prefixo));
+
+	it('each month bar of the year equals the parcelas listed for that month', () => {
+		const { ano, meses } = dadosRel.graficos.compromissosDoAno;
+		expect(meses.filter((m) => m.valor > 0).map((m) => m.mes)).toEqual([3, 12]);
+		for (const m of meses) expect(soma(m.contratos, `${ano}-${String(m.mes).padStart(2, '0')}`)).toBe(m.valor);
+	});
+
+	it('each year bar, and the saldo devedor of all years, equal the parcelas listed', () => {
+		const porAno = dadosRel.graficos.compromissosPorAno;
+		expect(porAno.map((a) => a.ano)).toEqual([2025, 2026, 2027, 2028]);
+		for (const a of porAno) expect(soma(a.contratos, String(a.ano))).toBe(a.valor);
+		expect(soma(somarPorContrato(porAno.map((a) => a.contratos)), '')).toBe(somaValores(porAno));
 	});
 });

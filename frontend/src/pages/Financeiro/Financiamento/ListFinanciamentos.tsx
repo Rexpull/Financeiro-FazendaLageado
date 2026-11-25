@@ -857,6 +857,7 @@ const ListFinanciamentos: React.FC = () => {
 				}}
 				onSave={handleSave}
 				pessoas={pessoas}
+				onCredorCriado={(p) => setPessoas((l) => [...l, p])}
 				bancos={bancos}
 				tomadores={tomadores}
 				financiamentoData={editingFinanciamento}

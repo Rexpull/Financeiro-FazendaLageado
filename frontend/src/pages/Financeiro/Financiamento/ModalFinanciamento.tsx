@@ -25,7 +25,8 @@ import {
 	resumoParcelas,
 	valoresDasParcelas,
 } from './parcelaRegras';
-import { ErroSalvamentoParcial, salvarContratoComParcelas, type EstadoSalvamento } from './salvarContrato';
+import { ErroSalvamentoParcial, prepararNovoCredor, salvarContratoComParcelas, type EstadoSalvamento } from './salvarContrato';
+import { salvarPessoa } from '../../../services/pessoaService';
 import { Pessoa } from '../../../../../backend/src/models/Pessoa';
 import DialogModal from '../../../components/DialogModal';
 import { CampoMatriculas, CampoTomador } from './CamposTomadorGarantia';
@@ -42,6 +43,8 @@ interface Props {
 	tomadores?: string[];
 	/** Contract to edit (with id) or pre-filled data for a new one (without id). */
 	financiamentoData?: Financiamento | null;
+	/** A creditor was registered from this form ("Novo credor"): the parent adds it to its own list. */
+	onCredorCriado?: (pessoa: Pessoa) => void;
 }
 
 type TipoParcelamento = 'mensal' | 'trimestral' | 'semestral' | 'anual';
@@ -84,7 +87,11 @@ const assinatura = (f: FormFinanciamento) =>
 		parcelas: (f.parcelasList ?? []).map((p) => [p.id, p.numParcela, Number(p.valor) || 0, p.dt_vencimento]),
 	});
 
-const ModalFinanciamento: React.FC<Props> = ({ onClose, onSave, isOpen, bancos, pessoas, tomadores = [], financiamentoData }) => {
+const ModalFinanciamento: React.FC<Props> = ({ onClose, onSave, isOpen, bancos, pessoas: pessoasCadastradas, tomadores = [], financiamentoData, onCredorCriado }) => {
+	// "Novo credor": creditors registered from this form, shown at once in the list
+	const [credoresNovos, setCredoresNovos] = useState<Pessoa[]>([]);
+	const [novoCredor, setNovoCredor] = useState<{ nome: string; tipo: 'fisica' | 'juridica'; erro?: string; salvando?: boolean } | null>(null);
+	const pessoas = [...pessoasCadastradas, ...credoresNovos.filter((n) => !pessoasCadastradas.some((p) => p.id === n.id))];
 	const [tipoParcelamento, setTipoParcelamento] = useState<TipoParcelamento>('mensal');
 	const [dataVencimentoInicial, setDataVencimentoInicial] = useState('');
 	const [form, setForm] = useState<FormFinanciamento>({ parcelasList: [] });
@@ -180,6 +187,29 @@ const ModalFinanciamento: React.FC<Props> = ({ onClose, onSave, isOpen, bancos, 
 	};
 
 	const valorCredor = form.idBanco && form.idPessoa ? '' : form.idBanco ? `b:${form.idBanco}` : form.idPessoa ? `p:${form.idPessoa}` : '';
+
+	const cadastrarNovoCredor = async () => {
+		if (!novoCredor || novoCredor.salvando) return;
+		const r = prepararNovoCredor(novoCredor.nome, novoCredor.tipo, pessoas);
+		if (r.acao === 'erro') return setNovoCredor({ ...novoCredor, erro: r.erro });
+		if (r.acao === 'usar') {
+			toast.info(`"${r.pessoa.nome}" já está cadastrado: selecionado como credor.`);
+			handleCredorChange(`p:${r.pessoa.id}`);
+			return setNovoCredor(null);
+		}
+		setNovoCredor({ ...novoCredor, erro: undefined, salvando: true });
+		try {
+			const dados = { ...r.pessoa, idReceita: null, idDespesa: null, dtCadastro: hojeISO(), ativo: true, fornecedor: false, cliente: false } as unknown as Pessoa;
+			const salvo = await salvarPessoa(dados);
+			const pessoa = { ...dados, id: Number(salvo.id) } as Pessoa;
+			setCredoresNovos((l) => [...l, pessoa]);
+			onCredorCriado?.(pessoa);
+			handleCredorChange(`p:${pessoa.id}`);
+			setNovoCredor(null);
+		} catch {
+			setNovoCredor({ ...novoCredor, salvando: false, erro: 'Não foi possível cadastrar o credor. Tente de novo.' });
+		}
+	};
 
 	const handleCredorChange = (valor: string) => {
 		const [tipo, id] = valor.split(':');
@@ -483,6 +513,7 @@ const ModalFinanciamento: React.FC<Props> = ({ onClose, onSave, isOpen, bancos, 
 							<label htmlFor="fin-credor" className="text-sm sm:text-base">
 								Credor <span className="text-red-500">*</span> <span className="text-gray-500 text-xs">(banco ou pessoa)</span>
 							</label>
+							<div className="flex gap-2">
 							<select
 								id="fin-credor"
 								className={inputClass}
@@ -505,7 +536,62 @@ const ModalFinanciamento: React.FC<Props> = ({ onClose, onSave, isOpen, bancos, 
 									))}
 								</optgroup>
 							</select>
+								<button
+									type="button"
+									onClick={() => setNovoCredor(novoCredor ? null : { nome: '', tipo: 'fisica' })}
+									aria-expanded={!!novoCredor}
+									className="shrink-0 px-3 rounded border border-blue-300 bg-blue-50 text-blue-800 text-sm font-medium hover:bg-blue-100 whitespace-nowrap"
+								>
+									+ Novo credor
+								</button>
+							</div>
 							{errors.bancoPessoa && <p className="text-red-500 text-xs">{errors.bancoPessoa}</p>}
+							{novoCredor && (
+								<div className="mt-2 p-3 rounded border border-blue-200 bg-blue-50/60" role="group" aria-label="Cadastrar novo credor">
+									<div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2">
+										<input
+											type="text"
+											autoFocus
+											aria-label="Nome do novo credor"
+											placeholder="Nome do credor"
+											maxLength={255}
+											className={inputClass}
+											value={novoCredor.nome}
+											onChange={(e) => setNovoCredor({ ...novoCredor, nome: e.target.value, erro: undefined })}
+											onKeyDown={(e) => {
+												if (e.key === 'Enter') {
+													e.preventDefault();
+													void cadastrarNovoCredor();
+												}
+											}}
+										/>
+										<select
+											aria-label="Tipo do novo credor"
+											className={inputClass}
+											value={novoCredor.tipo}
+											onChange={(e) => setNovoCredor({ ...novoCredor, tipo: e.target.value as 'fisica' | 'juridica' })}
+										>
+											<option value="fisica">Pessoa física</option>
+											<option value="juridica">Pessoa jurídica</option>
+										</select>
+									</div>
+									{novoCredor.erro && <p className="text-red-600 text-xs mt-1" role="alert">{novoCredor.erro}</p>}
+									<div className="mt-2 flex flex-wrap items-center gap-2">
+										<button
+											type="button"
+											onClick={() => void cadastrarNovoCredor()}
+											disabled={novoCredor.salvando}
+											className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-medium"
+										>
+											{novoCredor.salvando ? 'Cadastrando…' : 'Cadastrar credor'}
+										</button>
+										<button type="button" onClick={() => setNovoCredor(null)} className="px-3 py-1.5 rounded border border-gray-300 bg-white text-sm">
+											Cancelar
+										</button>
+										<span className="text-xs text-gray-600">Fica cadastrado em Pessoas. Banco novo se cadastra em Cadastros › Bancos.</span>
+									</div>
+								</div>
+							)}
 						</div>
 
 						<div>

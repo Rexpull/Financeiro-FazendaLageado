@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { Financiamento } from '../../../../../backend/src/models/Financiamento';
 import type { ParcelaFinanciamento } from '../../../../../backend/src/models/ParcelaFinanciamento';
-import { ErroSalvamentoParcial, salvarContratoComParcelas, type ServicosSalvamento } from './salvarContrato';
+import { ErroSalvamentoParcial, prepararNovoCredor, salvarContratoComParcelas, type ServicosSalvamento } from './salvarContrato';
 
 /** In-memory API with the same POST/PUT convention as the services (id > 0 → PUT). */
 function apiFalsa(opcoes: { falharParcela?: (p: ParcelaFinanciamento, tentativa: number) => boolean } = {}) {
@@ -134,5 +134,25 @@ describe('salvarContratoComParcelas (ModalFinanciamento)', () => {
 		);
 		expect(erro).not.toBeInstanceOf(ErroSalvamentoParcial);
 		expect((erro as Error).message).toBe('Campos obrigatórios não preenchidos');
+	});
+});
+
+describe('prepararNovoCredor ("Novo credor" no cadastro do contrato)', () => {
+	const pessoas = [{ id: 7, nome: 'Tair' }, { id: 8, nome: 'José da Conceição' }];
+
+	it('a new name is created as a pessoa, trimmed, with the chosen type', () => {
+		expect(prepararNovoCredor('  Nadir   Fernandes ', 'fisica', pessoas)).toEqual({ acao: 'criar', pessoa: { nome: 'Nadir Fernandes', tipo: 'fisica' } });
+		expect(prepararNovoCredor('Cooperativa XYZ', 'juridica', [])).toEqual({ acao: 'criar', pessoa: { nome: 'Cooperativa XYZ', tipo: 'juridica' } });
+	});
+
+	it('a name already registered is reused, whatever the case, accents or spaces', () => {
+		expect(prepararNovoCredor('TAIR', 'fisica', pessoas)).toEqual({ acao: 'usar', pessoa: pessoas[0] });
+		expect(prepararNovoCredor(' jose  da conceicao', 'juridica', pessoas)).toEqual({ acao: 'usar', pessoa: pessoas[1] });
+	});
+
+	it('refuses an empty or too long name', () => {
+		expect(prepararNovoCredor('   ', 'fisica', pessoas)).toMatchObject({ acao: 'erro' });
+		expect(prepararNovoCredor('A', 'fisica', pessoas)).toMatchObject({ acao: 'erro' });
+		expect(prepararNovoCredor('x'.repeat(256), 'fisica', pessoas)).toMatchObject({ acao: 'erro' });
 	});
 });

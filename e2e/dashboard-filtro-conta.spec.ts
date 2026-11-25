@@ -62,3 +62,24 @@ test('Dashboard: filtro "Conta" envia a conta escolhida, "Limpar filtros" volta 
 	await page.getByRole('tab', { name: 'Receitas e Despesas' }).click();
 	await expect(page.getByRole('combobox', { name: 'Conta' })).not.toHaveAttribute('aria-disabled', 'true');
 });
+
+test('Dashboard: "Resultado consolidado" não oferece o período de um mês; "Financiamentos" continua oferecendo', async ({ page }) => {
+	await instalarMocks(page);
+	await page.goto('/dashboard');
+	const tipos = page.getByRole('group', { name: 'Tipo de período' });
+	const nomes = async () => (await tipos.getByRole('button').allInnerTexts()).map((t) => t.trim());
+
+	await page.getByRole('tab', { name: 'Resultado consolidado' }).click();
+	await expect(tipos).toBeVisible();
+	expect(await nomes()).toEqual(['Trimestre', 'Semestre', 'Ano']);
+	// arriving with the month in view, the tab opens on the trimestre that contains it
+	await expect(tipos.getByRole('button', { name: 'Trimestre' })).toHaveAttribute('aria-pressed', 'true');
+	await expect(page.getByText(/º trimestre de \d{4}/i).first()).toBeVisible();
+
+	await page.getByRole('button', { name: 'Limpar filtros' }).click();
+	expect(await nomes()).toEqual(['Trimestre', 'Semestre', 'Ano']);
+	await expect(tipos.getByRole('button', { name: 'Trimestre' })).toHaveAttribute('aria-pressed', 'true');
+
+	await page.getByRole('tab', { name: 'Financiamentos' }).click();
+	expect(await nomes()).toEqual(['Mês', 'Trimestre', 'Semestre', 'Ano']);
+});

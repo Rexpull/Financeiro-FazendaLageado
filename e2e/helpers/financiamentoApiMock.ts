@@ -9,7 +9,10 @@ const json = (body: unknown, status = 200) => ({
 });
 
 /** Session endpoint used by AuthContext on load */
-export async function installAuthAndApiMocks(page: Page, options?: { financiamentos?: unknown[] }) {
+export async function installAuthAndApiMocks(
+	page: Page,
+	options?: { financiamentos?: unknown[]; pessoas?: Array<{ id: number; nome: string }>; onPessoaCriada?: (body: Record<string, unknown>) => void },
+) {
 	const financiamentos = options?.financiamentos ?? [];
 
 	await page.route(`${MOCK_ORIGIN}/**`, async (route) => {
@@ -45,7 +48,13 @@ export async function installAuthAndApiMocks(page: Page, options?: { financiamen
 			return route.fulfill(json([{ id: 1, nome: 'Banco E2E', codigo: '001' }]));
 		}
 		if (url.includes('/api/pessoa') && method === 'GET' && !/\/api\/pessoa\/\d/.test(url)) {
-			return route.fulfill(json([]));
+			return route.fulfill(json(options?.pessoas ?? []));
+		}
+		// "Novo credor" in the contract form: the creditor is registered as a pessoa
+		if (/\/api\/pessoa$/.test(url) && method === 'POST') {
+			const body = route.request().postDataJSON() as Record<string, unknown>;
+			options?.onPessoaCriada?.(body);
+			return route.fulfill(json({ id: 501, message: 'Pessoa cadastrada com sucesso!' }, 201));
 		}
 		if (url.includes('/api/parcelaFinanciamento') && method === 'POST') {
 			const body = route.request().postDataJSON() as { numParcela?: number };

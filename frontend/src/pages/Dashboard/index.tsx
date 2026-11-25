@@ -29,7 +29,7 @@ import ReceitasDespesasTab from './ReceitasDespesasTab';
 import ResultadoConsolidadoTab from './ResultadoConsolidadoTab';
 import FinanciamentosTab from './FinanciamentosTab';
 import { CaixaTab } from './CaixaTab';
-import { anosDashboard, MESES_CURTOS, OPCOES_GRANULARIDADE, opcaoComMes, opcoesPeriodo, type Granularidade } from './periodoDashboard';
+import { anosDashboard, MESES_CURTOS, OPCOES_GRANULARIDADE, opcaoComMes, opcoesGranularidade, opcoesPeriodo, type Granularidade } from './periodoDashboard';
 
 /** Account as returned by GET /api/contas (only the fields the filter shows). */
 type ContaFiltro = { id: number; responsavel?: string; bancoNome?: string; numConta?: string; numCartao?: string; ativo?: boolean | number };
@@ -180,13 +180,16 @@ const Dashboard = () => {
 
   const handleDashboardTabChange = (_event: React.SyntheticEvent, newValue: AbaDashboard) => {
     setActiveDashboardTab(newValue);
+    // "Resultado consolidado" has no single month: Novembro → the trimestre that contains it
+    if (newValue === 'resultado' && granularidade === 'mes') trocarGranularidade('trimestre');
   };
 
   const limparFiltros = () => {
     setAnoSelecionado(anoAtual());
     setMesSelecionado(mesAtual());
-    setGranularidade('mes');
-    setPeriodoEscolhido(opcaoComMes('mes', undefined).valor);
+    const tipoPeriodo: Granularidade = activeDashboardTab === 'resultado' ? 'trimestre' : 'mes';
+    setGranularidade(tipoPeriodo);
+    setPeriodoEscolhido(opcaoComMes(tipoPeriodo, undefined).valor);
     setContaSelecionada("");
   };
 
@@ -257,7 +260,7 @@ const Dashboard = () => {
                     '& .MuiToggleButton-root.Mui-selected': { bgcolor: '#e8f0fe', color: 'primary.main', fontWeight: 600 },
                   }}
                 >
-                  {OPCOES_GRANULARIDADE.map(o => (
+                  {opcoesGranularidade(activeDashboardTab === 'resultado').map(o => (
                     <ToggleButton key={o.valor} value={o.valor}>{o.rotulo}</ToggleButton>
                   ))}
                 </ToggleButtonGroup>

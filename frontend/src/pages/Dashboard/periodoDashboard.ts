@@ -11,6 +11,14 @@ export const OPCOES_GRANULARIDADE: ReadonlyArray<{ valor: Granularidade; rotulo:
 	{ valor: 'ano', rotulo: 'Ano' },
 ];
 
+/**
+ * Period types each Dashboard tab offers. "Resultado consolidado" is about a period of several months
+ * (asked by the client on 25/11/2026): a single month is what "Receitas e despesas" already shows.
+ */
+export function opcoesGranularidade(consolidado: boolean): ReadonlyArray<{ valor: Granularidade; rotulo: string }> {
+	return consolidado ? OPCOES_GRANULARIDADE.filter((o) => o.valor !== 'mes') : OPCOES_GRANULARIDADE;
+}
+
 export const MESES_CURTOS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 export const MESES_LONGOS = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 

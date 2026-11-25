@@ -40,7 +40,7 @@ import { ParcelaFinanciamento } from '../../../../../../backend/src/models/Parce
 import { salvarParcelaFinanciamento } from '../../../../services/parcelaFinanciamentoService';
 import { MovimentoCentroCustos } from '../../../../../../backend/src/models/MovimentoCentroCustos';
 import type { MovimentoBancarioEdicao } from '../../../../services/movimentoBancarioService';
-import { DadosConciliacao, montarMovimentosLote } from '../conciliacaoPayload';
+import { DadosConciliacao, dadosNovoContratoDoLote, montarMovimentosLote } from '../conciliacaoPayload';
 import { debitoFicaSemCentro, erroTipoPlanoCentroConciliacao, tipoCentroExigido, type EscolhaClassificacao } from '../conciliacaoValidacao';
 import CurrencyInput from 'react-currency-input-field';
 import { PROPS_MOEDA_BRL, valorMonetarioPositivo } from '../../../../Utils/valorMonetario';
@@ -1624,11 +1624,16 @@ const ConciliaPlanoContasModal: React.FC<
 												setFinanciamentoSelecionado(null);
 												setBuscaFinanciamento('');
 											} else {
-												setNovoFinanciamentoData({
-													valor: movimento.valor?.toString().replace('.', ',') || '0,00',
-													dataContrato: movimento.dtMovimento?.slice(0, 10) || '',
-													observacao: `Conciliação Bancária: ${movimento.historico ?? ''} - No valor de: ${brl(movimento.valor)}`,
-												});
+												// Several lines selected = one loan received in more than one credit: the contract starts with the sum
+												setNovoFinanciamentoData(
+													movimentosSelecionados.length > 1
+														? dadosNovoContratoDoLote(movimentosSelecionados)
+														: {
+																valor: movimento.valor?.toString().replace('.', ',') || '0,00',
+																dataContrato: movimento.dtMovimento?.slice(0, 10) || '',
+																observacao: `Conciliação Bancária: ${movimento.historico ?? ''} - No valor de: ${brl(movimento.valor)}`,
+															},
+												);
 												setModalFinanciamentoOpen(true);
 											}
 										}}
@@ -1640,6 +1645,11 @@ const ConciliaPlanoContasModal: React.FC<
 							</div>
 							{errors.financiamento && <p className="text-red-500 text-xs">{errors.financiamento}</p>}
 
+							<p className="text-xs text-gray-600 mt-1">
+								{movimentosSelecionados.length > 1
+									? `Os ${movimentosSelecionados.length} lançamentos selecionados serão vinculados ao mesmo contrato.`
+									: 'Um contrato pode ter mais de um lançamento: para vincular outro crédito ou débito ao mesmo contrato, procure-o aqui.'}
+							</p>
 							{buscaFinanciamento && !financiamentoSelecionado && financiamentosFiltrados.length > 0 && (
 								<ul className="absolute z-50 border rounded mt-1 bg-white max-h-40 overflow-y-auto w-full shadow-lg">
 									{financiamentosFiltrados.map((f: Financiamento) => (
@@ -1993,7 +2003,12 @@ const ConciliaPlanoContasModal: React.FC<
 							resultadoList: [],
 						};
 						try {
-							await handleConcilia(dadosFinanciamento);
+							// Several lines selected: every one of them is linked to the new contract
+							if (movimentosSelecionados.length > 1 && onConciliaMultiplos) {
+								await onConciliaMultiplos(montarMovimentosLote(movimentosSelecionados, dadosFinanciamento));
+							} else {
+								await handleConcilia(dadosFinanciamento);
+							}
 						} catch (error) {
 							console.error('Erro ao classificar o movimento com o novo financiamento:', error);
 							toast.error(
@@ -2006,6 +2021,11 @@ const ConciliaPlanoContasModal: React.FC<
 				}}
 				bancos={bancos as any}
 				pessoas={pessoas as any}
+				onCredorCriado={(p) => {
+					// keep the list of this modal and the shared cache in step with the new creditor
+					setPessoas((l) => [...l, p]);
+					if (cache.pessoas) cache.pessoas = [...cache.pessoas, p];
+				}}
 				financiamentoData={novoFinanciamentoData}
 			/>
 			{financiamentoSelecionado && (

@@ -64,4 +64,33 @@ test.describe('Financiamentos page', () => {
 		await expect(page.getByRole('heading', { name: /Novo Financiamento/i })).toBeVisible();
 		await expect(page.getByText('Taxa de juros (% a.a.)')).toBeVisible();
 	});
+
+	test('novo credor é cadastrado dentro do formulário do contrato e já fica selecionado', async ({ page }) => {
+		const criadas: Array<Record<string, unknown>> = [];
+		await installAuthAndApiMocks(page, { financiamentos: [], pessoas: [{ id: 7, nome: 'Tair' }], onPessoaCriada: (b) => criadas.push(b) });
+		await page.goto('/financeiro/financiamento');
+		await page.getByRole('button', { name: /Novo Financiamento/i }).click();
+		const credor = page.locator('#fin-credor');
+		await expect(credor.locator('option', { hasText: 'Tair' })).toHaveCount(1);
+
+		// a name already registered is reused, not duplicated
+		await page.getByRole('button', { name: '+ Novo credor' }).click();
+		await page.getByLabel('Nome do novo credor').fill('  tair ');
+		await page.getByRole('button', { name: 'Cadastrar credor' }).click();
+		await expect(credor).toHaveValue('p:7');
+		expect(criadas).toHaveLength(0);
+
+		// a new one is created as a pessoa and selected
+		await page.getByRole('button', { name: '+ Novo credor' }).click();
+		await page.getByRole('button', { name: 'Cadastrar credor' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'Informe o nome do credor' })).toBeVisible();
+		await page.getByLabel('Nome do novo credor').fill('Nadir Fernandes');
+		await page.getByLabel('Tipo do novo credor').selectOption('juridica');
+		await page.getByRole('button', { name: 'Cadastrar credor' }).click();
+		await expect(credor).toHaveValue('p:501');
+		await expect(credor.locator('option:checked')).toHaveText('Nadir Fernandes');
+		expect(criadas).toHaveLength(1);
+		expect(criadas[0]).toMatchObject({ nome: 'Nadir Fernandes', tipo: 'juridica', ativo: true });
+		await expect(page.getByLabel('Nome do novo credor')).toHaveCount(0);
+	});
 });

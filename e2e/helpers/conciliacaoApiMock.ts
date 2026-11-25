@@ -99,7 +99,10 @@ function completo(m: MovimentoMock) {
  * API of the Conciliação Bancária screen, in memory: the lines given, the planos and centros above, and
  * every PUT/POST of a movement captured (the worker itself is covered by test/regraTipoPlanoCentro.spec.ts).
  */
-export async function installConciliacaoMocks(page: Page, opts: { movimentos: MovimentoMock[]; memorias?: MemoriaMock[] }) {
+export async function installConciliacaoMocks(
+	page: Page,
+	opts: { movimentos: MovimentoMock[]; memorias?: MemoriaMock[]; financiamentos?: Array<Record<string, unknown>> },
+) {
 	const linhas = new Map(opts.movimentos.map((m) => [m.id, completo(m)]));
 	const puts: PutCapturado[] = [];
 	const posts: Array<Record<string, unknown>> = [];
@@ -116,6 +119,7 @@ export async function installConciliacaoMocks(page: Page, opts: { movimentos: Mo
 		if (caminho === '/api/contas' || caminho === '/api/contaCorrente') return route.fulfill(json([CONTA]));
 		if (caminho === '/api/planoContas') return route.fulfill(json(PLANOS));
 		if (caminho === '/api/centro-custos') return route.fulfill(json(CENTROS));
+		if (caminho === '/api/financiamento' && method === 'GET') return route.fulfill(json(opts.financiamentos ?? []));
 		if (caminho === '/api/parametro') {
 			return route.fulfill(json([{ id: 1, idPlanoTransferenciaEntreContas: 171, idPlanoEntradaFinanciamentos: 197, idPlanoPagamentoFinanciamentos: 199 }]));
 		}

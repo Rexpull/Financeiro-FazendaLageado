@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { MovimentoBancario } from '../../../../../backend/src/models/MovimentoBancario';
 import {
+	dadosNovoContratoDoLote,
 	montarMovimentoConciliacaoIndividual,
 	montarMovimentoConciliacaoLote,
 	montarMovimentosLote,
@@ -273,5 +274,35 @@ describe('filtros por plano/centro consideram rateios', () => {
 		expect(movimentoTemAlgumPlano(simples, [9])).toBe(true);
 		expect(movimentoTemAlgumCentro(simples, [30])).toBe(true);
 		expect(movimentoTemAlgumPlano(simples, [])).toBe(true);
+	});
+});
+
+describe('vários lançamentos em um único contrato de financiamento (pedido de 25/11/2026)', () => {
+	// The five credits of the Tair loan (production, 26/10/2026): R$ 500.000,00 in all
+	const creditos = [192480, 258714, 18400, 18400, 12006].map((valor, i) =>
+		mov({ id: 10 + i, valor, tipoMovimento: 'C', dtMovimento: `2026-10-${26 + (i % 2)}T00:00:00.000Z`, historico: `TED RECEBIDA ${i}` }),
+	);
+
+	it('the new contract starts with the sum of the selected lines and the date of the first one', () => {
+		expect(dadosNovoContratoDoLote(creditos)).toEqual({
+			valor: '500000,00',
+			dataContrato: '2026-10-26',
+			observacao: expect.stringMatching(/^Conciliação Bancária: 5 lançamentos no valor total de R\$\s500\.000,00$/),
+		});
+	});
+
+	it('adds debits by their absolute value and keeps the cents exact', () => {
+		const debitos = [mov({ valor: -1000.1 }), mov({ valor: -2000.2 }), mov({ valor: -0.03 })];
+		expect(dadosNovoContratoDoLote(debitos).valor).toBe('3000,33');
+		expect(dadosNovoContratoDoLote([]).valor).toBe('0,00');
+	});
+
+	it('every selected line is linked to the same contract, with nothing else classified', () => {
+		const lote = montarMovimentosLote(creditos, { modalidadeMovimento: 'financiamento', idFinanciamento: 181, idPlanoContas: null, idCentroCustos: null, centroCustosList: undefined, resultadoList: [] });
+		expect(lote).toHaveLength(5);
+		expect(lote.map((m) => [m.id, m.modalidadeMovimento, m.idFinanciamento, m.idPlanoContas, m.idCentroCustos])).toEqual(
+			creditos.map((c) => [c.id, 'financiamento', 181, null, null]),
+		);
+		expect(lote.every((m) => (m.resultadoList ?? []).length === 0)).toBe(true);
 	});
 });
