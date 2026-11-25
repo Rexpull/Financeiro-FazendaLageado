@@ -70,3 +70,20 @@ export const listarParcelasFinanciamento = async (idFinanciamento: number): Prom
 		throw error;
 	}
 }; 
+/**
+ * Partial payment: the parcela is split on the server in one transaction — the part paid now, liquidated by
+ * the bank movement, and the rest, still open on the same due date (backend utils/pagamentoParcial).
+ */
+export const pagarParcelaParcialmente = async (
+	idParcela: number,
+	dados: { valorPago: number; dt_liquidacao: string; idMovimentoBancario: number },
+): Promise<{ idParcelaPaga: number; idParcelaRestante: number; valorPago: number; valorRestante: number }> => {
+	const res = await fetch(`${API_URL}/api/parcelaFinanciamento/${idParcela}/pagamento-parcial`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(dados),
+	});
+	const corpo = (await res.json().catch(() => null)) as { error?: string } | null;
+	if (!res.ok) throw new Error(corpo?.error || 'Não foi possível registrar o pagamento parcial.');
+	return corpo as unknown as { idParcelaPaga: number; idParcelaRestante: number; valorPago: number; valorRestante: number };
+};

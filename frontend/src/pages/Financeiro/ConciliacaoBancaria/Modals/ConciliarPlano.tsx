@@ -37,7 +37,8 @@ import ModalParcelas from '../../Financiamento/ModalParcelas';
 import DialogModal from '../../../../components/DialogModal';
 import { toast } from 'react-toastify';
 import { ParcelaFinanciamento } from '../../../../../../backend/src/models/ParcelaFinanciamento';
-import { salvarParcelaFinanciamento } from '../../../../services/parcelaFinanciamentoService';
+import { pagarParcelaParcialmente, salvarParcelaFinanciamento } from '../../../../services/parcelaFinanciamentoService';
+import { pagamentoMenorQueParcela } from '../../../../../../backend/src/utils/pagamentoParcial';
 import { MovimentoCentroCustos } from '../../../../../../backend/src/models/MovimentoCentroCustos';
 import type { MovimentoBancarioEdicao } from '../../../../services/movimentoBancarioService';
 import { DadosConciliacao, dadosNovoContratoDoLote, montarMovimentosLote } from '../conciliacaoPayload';
@@ -168,6 +169,8 @@ const ConciliaPlanoContasModal: React.FC<
 	const [selectedParcela, setSelectedParcela] = useState<ParcelaFinanciamento | null>(null);
 	const [liquidationDate, setLiquidationDate] = useState('');
 	const [liquidationValor, setLiquidationValor] = useState<string>('');
+	// Value smaller than the parcela: "parcial" = the rest stays open for another debit; "quitar" = paid in full with this value
+	const [liquidacaoMenor, setLiquidacaoMenor] = useState<'parcial' | 'quitar'>('parcial');
 	const [mostrarMaisOpcoes, setMostrarMaisOpcoes] = useState(false);
 	const [detalharItensAberto, setDetalharItensAberto] = useState(false);
 	// "Lembrar esta classificação nos próximos extratos": ticked when the conta already remembers this line's text
@@ -1088,6 +1091,8 @@ const ConciliaPlanoContasModal: React.FC<
 			return;
 		}
 
+		const parcial = liquidacaoMenor === 'parcial' && pagamentoMenorQueParcela(selectedParcela.valor, valorLiquidacao);
+
 		try {
 			const parcelaAtualizada: ParcelaFinanciamento = {
 				...selectedParcela,
@@ -1097,7 +1102,24 @@ const ConciliaPlanoContasModal: React.FC<
 				idMovimentoBancario: movimento.id, // Vincular ao movimento bancário
 			};
 
-			await salvarParcelaFinanciamento(parcelaAtualizada);
+			// Partial payment: the server splits the parcela (paid part + rest open on the same due date)
+			let restante: ParcelaFinanciamento | null = null;
+			if (parcial) {
+				const r = await pagarParcelaParcialmente(selectedParcela.id, {
+					valorPago: valorLiquidacao,
+					dt_liquidacao: liquidationDate,
+					idMovimentoBancario: movimento.id,
+				});
+				restante = {
+					...selectedParcela,
+					id: r.idParcelaRestante,
+					valor: r.valorRestante,
+					dt_liquidacao: null,
+					idMovimentoBancario: null,
+				};
+			} else {
+				await salvarParcelaFinanciamento(parcelaAtualizada);
+			}
 
 			// Atualizar o movimento bancário na mesma rotina da tela de conciliação
 			// (evita exigir uma segunda etapa de "Associar" depois da liquidação da parcela).
@@ -1124,8 +1146,9 @@ const ConciliaPlanoContasModal: React.FC<
 
 			// Atualiza a lista de parcelas do financiamento selecionado
 			if (financiamentoSelecionado) {
-				const parcelasAtualizadas: ParcelaFinanciamento[] =
-					financiamentoSelecionado.parcelasList?.map((p) => (p.id === selectedParcela.id ? parcelaAtualizada : p)) || [];
+				const parcelasAtualizadas: ParcelaFinanciamento[] = (financiamentoSelecionado.parcelasList ?? []).flatMap((p) =>
+					p.id === selectedParcela.id ? (restante ? [parcelaAtualizada, restante] : [parcelaAtualizada]) : [p],
+				);
 
 				const financiamentoAtualizado: Financiamento = {
 					...financiamentoSelecionado,
@@ -1143,7 +1166,12 @@ const ConciliaPlanoContasModal: React.FC<
 			setSelectedParcela(null);
 			setLiquidationDate('');
 			setLiquidationValor('');
-			toast.success('Parcela liquidada com sucesso!');
+			setLiquidacaoMenor('parcial');
+			toast.success(
+				restante
+					? `Pagamento parcial registrado: ${brl(valorLiquidacao)}. Ficam ${brl(restante.valor)} em aberto na parcela ${selectedParcela.numParcela}.`
+					: 'Parcela liquidada com sucesso!',
+			);
 
 			// Após liquidar a parcela, fechar o modal de conciliação também se for débito
 			if (movimento.tipoMovimento === 'D') {
@@ -1153,7 +1181,7 @@ const ConciliaPlanoContasModal: React.FC<
 			}
 		} catch (error) {
 			console.error('Erro ao liquidar parcela:', error);
-			toast.error('Erro ao liquidar parcela');
+			toast.error(error instanceof Error && error.message ? error.message : 'Erro ao liquidar parcela');
 		}
 	};
 
@@ -1725,6 +1753,7 @@ const ConciliaPlanoContasModal: React.FC<
 																onClick={() => {
 																	setSelectedParcela(parcela);
 																	setLiquidationDate(todayLocalIsoDate());
+																	setLiquidacaoMenor('parcial');
 																	setLiquidationModalOpen(true);
 																}}
 																className="bg-blue-600 hover:bg-blue-700 text-white px-2 py-1.5 text-sm rounded-md flex items-center gap-2 transition-colors"
@@ -2102,6 +2131,42 @@ const ConciliaPlanoContasModal: React.FC<
 								/>
 								<p className="text-xs text-gray-500 mt-1">Valor do movimento: {brl(Math.abs(movimento.valor || 0))}</p>
 							</div>
+
+							{(() => {
+								const pago = valorMonetarioPositivo(liquidationValor);
+								if (pago === null || !pagamentoMenorQueParcela(selectedParcela.valor, pago)) return null;
+								const resto = Math.round((selectedParcela.valor - pago) * 100) / 100;
+								return (
+									<fieldset className="rounded border border-amber-300 bg-amber-50 p-3 text-sm">
+										<legend className="px-1 font-medium text-amber-900">O valor é menor que a parcela. É pagamento parcial?</legend>
+										<label className="flex items-start gap-2 mt-1 cursor-pointer">
+											<input
+												type="radio"
+												name="liquidacao-menor"
+												className="mt-1"
+												checked={liquidacaoMenor === 'parcial'}
+												onChange={() => setLiquidacaoMenor('parcial')}
+											/>
+											<span>
+												<strong>Sim, vem outro débito</strong>: os {brl(resto)} que faltam continuam em aberto na parcela{' '}
+												{selectedParcela.numParcela}, com o mesmo vencimento.
+											</span>
+										</label>
+										<label className="flex items-start gap-2 mt-2 cursor-pointer">
+											<input
+												type="radio"
+												name="liquidacao-menor"
+												className="mt-1"
+												checked={liquidacaoMenor === 'quitar'}
+												onChange={() => setLiquidacaoMenor('quitar')}
+											/>
+											<span>
+												<strong>Não, a parcela foi quitada com este valor</strong> (desconto): a parcela passa a valer {brl(pago)}.
+											</span>
+										</label>
+									</fieldset>
+								);
+							})()}
 
 							<div>
 								<label className="block text-sm font-medium text-gray-700 mb-1">

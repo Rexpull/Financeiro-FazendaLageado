@@ -1,6 +1,7 @@
 import { ParcelaFinanciamento } from "../models/ParcelaFinanciamento";
 import { hojeISO } from "../utils/relatorioFinanciamentos";
 import { RegistroEmUsoError, juntarLista, plural } from "../utils/verificarUsoRegistro";
+import { dividirParcela } from "../utils/pagamentoParcial";
 
 export class ParcelaFinanciamentoRepository {
 	private db: D1Database;
@@ -249,6 +250,36 @@ export class ParcelaFinanciamentoRepository {
 				dt_liquidacao = ?
 			WHERE id = ?
 		`).bind(...bindValues).run();
+	}
+
+	/**
+	 * Partial payment (utils/pagamentoParcial): the parcela becomes the part paid now, liquidated by the bank
+	 * movement, and a new parcela with the rest is created open, same contract, number and due date.
+	 * One db.batch (a transaction): the parcela is never left half split. Throws Error with the Portuguese message.
+	 */
+	async pagarParcialmente(
+		id: number,
+		dados: { valorPago: number; dt_liquidacao: string; idMovimentoBancario: number },
+	): Promise<{ idParcelaPaga: number; idParcelaRestante: number; valorPago: number; valorRestante: number }> {
+		const atual = await this.db
+			.prepare(`SELECT id, idFinanciamento, valor, status, numParcela, dt_lancamento, dt_vencimento, idMovimentoBancario FROM parcelaFinanciamento WHERE id = ?`)
+			.bind(id)
+			.first<{ id: number; idFinanciamento: number; valor: number; status: string; numParcela: number; dt_lancamento: string | null; dt_vencimento: string; idMovimentoBancario: number | null }>();
+		if (!atual) throw new Error('Parcela não encontrada.');
+		const divisao = dividirParcela(atual, dados.valorPago);
+		if (!divisao.ok) throw new Error(divisao.erro);
+		const [, inserida] = await this.db.batch([
+			this.db
+				.prepare(`UPDATE parcelaFinanciamento SET valor = ?, status = 'Liquidado', dt_liquidacao = ?, idMovimentoBancario = ? WHERE id = ? AND status <> 'Liquidado' AND idMovimentoBancario IS NULL`)
+				.bind(divisao.pago, dados.dt_liquidacao, dados.idMovimentoBancario, id),
+			this.db
+				.prepare(
+					`INSERT INTO parcelaFinanciamento (idMovimentoBancario, idFinanciamento, valor, status, numParcela, dt_lancamento, dt_vencimento, dt_liquidacao)
+					 VALUES (NULL, ?, ?, ?, ?, ?, ?, NULL)`,
+				)
+				.bind(atual.idFinanciamento, divisao.restante, atual.status === 'Vencido' ? 'Vencido' : 'Aberto', atual.numParcela, atual.dt_lancamento ?? atual.dt_vencimento, atual.dt_vencimento),
+		]);
+		return { idParcelaPaga: id, idParcelaRestante: Number(inserida.meta.last_row_id), valorPago: divisao.pago, valorRestante: divisao.restante };
 	}
 
 	/** Refuses (RegistroEmUsoError → 409) parcelas in use; see assertPodeExcluir. */

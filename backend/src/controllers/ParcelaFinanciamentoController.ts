@@ -65,6 +65,25 @@ export class ParcelaFinanciamentoController {
 				});
 			}
 
+			// Partial payment: { valorPago, dt_liquidacao, idMovimentoBancario } → the parcela is split in two
+			const parcial = /^\/api\/parcelaFinanciamento\/(\d+)\/pagamento-parcial$/.exec(pathname);
+			if (method === "POST" && parcial) {
+				const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
+				const body = (await req.json().catch(() => null)) as { valorPago?: unknown; dt_liquidacao?: unknown; idMovimentoBancario?: unknown } | null;
+				const valorPago = Number(body?.valorPago);
+				const dt = String(body?.dt_liquidacao ?? "");
+				const idMov = Number(body?.idMovimentoBancario);
+				if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || !Number.isInteger(idMov) || idMov <= 0) {
+					return new Response(JSON.stringify({ error: "Informe a data de liquidação e o lançamento bancário." }), { status: 400, headers: jsonHeaders });
+				}
+				try {
+					const r = await this.repository.pagarParcialmente(Number(parcial[1]), { valorPago, dt_liquidacao: dt, idMovimentoBancario: idMov });
+					return new Response(JSON.stringify(r), { status: 200, headers: jsonHeaders });
+				} catch (error) {
+					return new Response(JSON.stringify({ error: (error as Error).message }), { status: 400, headers: jsonHeaders });
+				}
+			}
+
 			if (method === "PUT" && pathname.startsWith("/api/parcelaFinanciamento/")) {
 				const id = parseInt(pathname.split("/")[3]);
 				const body: ParcelaFinanciamento = await req.json();
