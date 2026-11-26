@@ -108,7 +108,8 @@ describe('OFX with equal lines sent in batches of 10', () => {
 
 		expect(await importar()).toEqual({ novos: 5, existentes: 27 });
 		expect(await consorcioNoBanco()).toHaveLength(22);
-	});
+		// three full imports in batches: ~2 s alone, but over the default 5 s when the whole suite runs on one runtime
+	}, 30_000);
 
 	it('without the file list (older screen still open), a line equal to an imported one is still taken as imported', async () => {
 		// keeps the re-import protection for banks that change the FITID between exports
