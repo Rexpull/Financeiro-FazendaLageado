@@ -37,7 +37,9 @@ import ModalParcelas from '../../Financiamento/ModalParcelas';
 import DialogModal from '../../../../components/DialogModal';
 import { toast } from 'react-toastify';
 import { ParcelaFinanciamento } from '../../../../../../backend/src/models/ParcelaFinanciamento';
-import { pagarParcelaParcialmente, salvarParcelaFinanciamento } from '../../../../services/parcelaFinanciamentoService';
+import { pagarParcelaComVariosDebitos, pagarParcelaParcialmente, salvarParcelaFinanciamento } from '../../../../services/parcelaFinanciamentoService';
+import SeletorOutrosLancamentos from './SeletorOutrosLancamentos';
+import { debitosDe, juntarLancamentos, pagamentosDosDebitos, somaDebitos } from './lancamentosContrato';
 import { pagamentoMenorQueParcela } from '../../../../../../backend/src/utils/pagamentoParcial';
 import { MovimentoCentroCustos } from '../../../../../../backend/src/models/MovimentoCentroCustos';
 import type { MovimentoBancarioEdicao } from '../../../../services/movimentoBancarioService';
@@ -180,6 +182,17 @@ const ConciliaPlanoContasModal: React.FC<
 	const [analiseMemoria, setAnaliseMemoria] = useState<AnaliseMemoria | null>(null);
 	const [analiseMemoriaFalhou, setAnaliseMemoriaFalhou] = useState(false);
 	const modoIndividual = movimentosSelecionados.length <= 1;
+	// Other credits/debits of the same contract added from this modal (individual mode); see SeletorOutrosLancamentos
+	const [outrosLancamentos, setOutrosLancamentos] = useState<MovimentoBancario[]>([]);
+	const [seletorOutrosAberto, setSeletorOutrosAberto] = useState(false);
+	// Debits that pay the parcela being liquidated (when more than one debit is in play)
+	const [debitosLiquidacao, setDebitosLiquidacao] = useState<number[]>([]);
+	const lancamentosContrato: MovimentoBancario[] = modoIndividual
+		? movimento?.id != null
+			? juntarLancamentos(movimento, outrosLancamentos)
+			: []
+		: movimentosSelecionados;
+	const debitosEmJogo = debitosDe(lancamentosContrato);
 
 	useEffect(() => {
 		setLembrar(false);
@@ -229,6 +242,8 @@ const ConciliaPlanoContasModal: React.FC<
 		if (isOpen && !modalInicializado.current) {
 			console.log('[DEBUG FIN] Entrando no bloco de inicialização (modalInicializado era false)');
 			modalInicializado.current = true;
+			setOutrosLancamentos([]);
+			setDebitosLiquidacao([]);
 
 			if (movimentosSelecionados.length > 1) {
 				// Limpa todos os campos para conciliação em lote
@@ -404,6 +419,8 @@ const ConciliaPlanoContasModal: React.FC<
 		// Discard unsaved association drafts when the modal closes without Associar
 		if (!isOpen) {
 			modalInicializado.current = false;
+			setOutrosLancamentos([]);
+			setSeletorOutrosAberto(false);
 			setTipoCentroSelecionado(null);
 			setTipoPlanoSelecionado(null);
 			setRateiosCentros([]);
@@ -1064,6 +1081,9 @@ const ConciliaPlanoContasModal: React.FC<
 					rateiosCentrosPorcentagem
 				);
 				await onConciliaMultiplos(movimentosLote);
+			} else if (modalidadeMovimento === 'financiamento' && lancamentosContrato.length > 1 && onConciliaMultiplos) {
+				// Lines added from this modal: all of them go to the same contract
+				await onConciliaMultiplos(montarMovimentosLote(lancamentosContrato, dados as DadosConciliacao));
 			} else {
 				// Financing lines are never remembered; untouched box = memory untouched
 				if (modalidadeMovimento !== 'financiamento') {
@@ -1082,10 +1102,85 @@ const ConciliaPlanoContasModal: React.FC<
 		}
 	};
 
+	/** Links every line in play to the contract after a liquidation (one line = the usual single save). */
+	const vincularLancamentosAoContrato = async () => {
+		if (financiamentoSelecionado?.id == null) return;
+		const dadosFin: DadosConciliacao = {
+			modalidadeMovimento: 'financiamento',
+			idFinanciamento: financiamentoSelecionado.id,
+			idPlanoContas: null,
+			idCentroCustos: null,
+			centroCustosList: undefined,
+			resultadoList: [],
+		};
+		if (lancamentosContrato.length > 1 && onConciliaMultiplos) {
+			await onConciliaMultiplos(montarMovimentosLote(lancamentosContrato, dadosFin));
+		} else {
+			await handleConcilia(dadosFin);
+		}
+	};
+
+	const debitosEscolhidosLiquidacao = debitosEmJogo.filter((d) => debitosLiquidacao.includes(d.id));
+	const liquidacaoComVariosDebitos = debitosEmJogo.length > 1;
+
+	/** One parcela paid by the chosen debits, split by the server in one go (one liquidated part per debit). */
+	const liquidarComVariosDebitos = async () => {
+		if (!selectedParcela || !liquidationDate) return;
+		if (debitosEscolhidosLiquidacao.length === 0) {
+			toast.error('Marque os débitos que pagam esta parcela.');
+			return;
+		}
+		const soma = somaDebitos(debitosEscolhidosLiquidacao);
+		let r;
+		try {
+			r = await pagarParcelaComVariosDebitos(selectedParcela.id, {
+				pagamentos: pagamentosDosDebitos(debitosEscolhidosLiquidacao),
+				dt_liquidacao: liquidationDate,
+				quitar: liquidacaoMenor === 'quitar',
+			});
+		} catch (error) {
+			toast.error(error instanceof Error && error.message ? error.message : 'Erro ao liquidar a parcela.');
+			return;
+		}
+		const numParcela = selectedParcela.numParcela;
+		setLiquidationModalOpen(false);
+		setSelectedParcela(null);
+		setLiquidationDate('');
+		setLiquidationValor('');
+		setLiquidacaoMenor('parcial');
+		toast.success(
+			r.valorRestante != null
+				? `Parcela ${numParcela}: ${r.partes.length} débitos somando ${brl(soma)} registrados. Ficam ${brl(r.valorRestante)} em aberto.`
+				: `Parcela ${numParcela} liquidada com ${r.partes.length} débitos (${brl(soma)}).`,
+		);
+		try {
+			await vincularLancamentosAoContrato();
+		} catch (error) {
+			console.error('Erro ao atualizar os lançamentos após liquidar a parcela:', error);
+			toast.error(
+				`Parcela liquidada, mas os lançamentos não foram atualizados: ${
+					error instanceof Error ? error.message : 'erro desconhecido'
+				}. Use "Salvar classificação" para tentar de novo.`,
+			);
+			carregarFinanciamentos();
+		}
+	};
+
 	const handleLiquidarParcela = async () => {
 		if (!selectedParcela || !liquidationDate) return;
+		if (liquidacaoComVariosDebitos && debitosEscolhidosLiquidacao.length !== 1) {
+			await liquidarComVariosDebitos();
+			return;
+		}
+		// The debit that pays: the one left ticked, or this line
+		const debitoQuePaga = debitosEscolhidosLiquidacao[0] ?? movimento;
 		// "1.500,50" / "1500,50" / "1500.50" → 1500.5; "," or 0 are refused (they used to become NaN/150050)
-		const valorLiquidacao = liquidationValor ? valorMonetarioPositivo(liquidationValor) : selectedParcela.valor;
+		// With the list of debits on screen (one left ticked) the value is that debit's own value
+		const valorLiquidacao = liquidacaoComVariosDebitos
+			? somaDebitos([debitoQuePaga])
+			: liquidationValor
+				? valorMonetarioPositivo(liquidationValor)
+				: selectedParcela.valor;
 		if (valorLiquidacao === null || !(valorLiquidacao > 0)) {
 			toast.error('Informe um valor de liquidação maior que zero (ex.: 1.500,00).');
 			return;
@@ -1099,7 +1194,7 @@ const ConciliaPlanoContasModal: React.FC<
 				status: 'Liquidado' as 'Liquidado',
 				dt_liquidacao: liquidationDate,
 				valor: valorLiquidacao, // Atualizar valor se diferente
-				idMovimentoBancario: movimento.id, // Vincular ao movimento bancário
+				idMovimentoBancario: debitoQuePaga.id, // Vincular ao movimento bancário
 			};
 
 			// Partial payment: the server splits the parcela (paid part + rest open on the same due date)
@@ -1108,7 +1203,7 @@ const ConciliaPlanoContasModal: React.FC<
 				const r = await pagarParcelaParcialmente(selectedParcela.id, {
 					valorPago: valorLiquidacao,
 					dt_liquidacao: liquidationDate,
-					idMovimentoBancario: movimento.id,
+					idMovimentoBancario: debitoQuePaga.id,
 				});
 				restante = {
 					...selectedParcela,
@@ -1125,14 +1220,7 @@ const ConciliaPlanoContasModal: React.FC<
 			// (evita exigir uma segunda etapa de "Associar" depois da liquidação da parcela).
 			if (financiamentoSelecionado?.id != null) {
 				try {
-					await handleConcilia({
-						modalidadeMovimento: 'financiamento',
-						idFinanciamento: financiamentoSelecionado.id,
-						idPlanoContas: null,
-						idCentroCustos: null,
-						centroCustosList: undefined,
-						resultadoList: [],
-					});
+					await vincularLancamentosAoContrato();
 				} catch (error) {
 					// A parcela já foi liquidada; avisar que o movimento não foi atualizado
 					console.error('Erro ao atualizar o movimento após liquidar a parcela:', error);
@@ -1174,7 +1262,7 @@ const ConciliaPlanoContasModal: React.FC<
 			);
 
 			// Após liquidar a parcela, fechar o modal de conciliação também se for débito
-			if (movimento.tipoMovimento === 'D') {
+			if (debitosEmJogo.length > 0) {
 				setTimeout(() => {
 					onClose();
 				}, 500);
@@ -1642,7 +1730,8 @@ const ConciliaPlanoContasModal: React.FC<
 									onChange={(e) => setBuscaFinanciamento(e.target.value)}
 									disabled={!!financiamentoSelecionado}
 								/>
-								{movimento.tipoMovimento === 'C' && (
+								{/* Credit: new contract or change it. Debit: change the contract (it used to stay locked once chosen) */}
+								{(movimento.tipoMovimento === 'C' || financiamentoSelecionado) && (
 									<button
 										type="button"
 										style={{ height: 'auto' }}
@@ -1652,10 +1741,10 @@ const ConciliaPlanoContasModal: React.FC<
 												setFinanciamentoSelecionado(null);
 												setBuscaFinanciamento('');
 											} else {
-												// Several lines selected = one loan received in more than one credit: the contract starts with the sum
+												// Several lines (selected in the list or added here) = one loan received in more than one credit: the contract starts with the sum
 												setNovoFinanciamentoData(
-													movimentosSelecionados.length > 1
-														? dadosNovoContratoDoLote(movimentosSelecionados)
+													lancamentosContrato.length > 1
+														? dadosNovoContratoDoLote(lancamentosContrato)
 														: {
 																valor: movimento.valor?.toString().replace('.', ',') || '0,00',
 																dataContrato: movimento.dtMovimento?.slice(0, 10) || '',
@@ -1665,7 +1754,8 @@ const ConciliaPlanoContasModal: React.FC<
 												setModalFinanciamentoOpen(true);
 											}
 										}}
-										title={financiamentoSelecionado ? 'Desvincular Financiamento' : 'Novo Financiamento'}
+										title={financiamentoSelecionado ? 'Trocar ou desvincular o contrato' : 'Novo Financiamento'}
+										aria-label={financiamentoSelecionado ? 'Trocar ou desvincular o contrato' : 'Novo Financiamento'}
 									>
 										<FontAwesomeIcon icon={financiamentoSelecionado ? faTimes : faPlus} />
 									</button>
@@ -1676,7 +1766,9 @@ const ConciliaPlanoContasModal: React.FC<
 							<p className="text-xs text-gray-600 mt-1">
 								{movimentosSelecionados.length > 1
 									? `Os ${movimentosSelecionados.length} lançamentos selecionados serão vinculados ao mesmo contrato.`
-									: 'Um contrato pode ter mais de um lançamento: para vincular outro crédito ou débito ao mesmo contrato, procure-o aqui.'}
+									: financiamentoSelecionado
+										? 'Para trocar de contrato, clique no X ao lado.'
+										: 'Busque o contrato pelo número, credor ou responsável.'}
 							</p>
 							{buscaFinanciamento && !financiamentoSelecionado && financiamentosFiltrados.length > 0 && (
 								<ul className="absolute z-50 border rounded mt-1 bg-white max-h-40 overflow-y-auto w-full shadow-lg">
@@ -1694,6 +1786,58 @@ const ConciliaPlanoContasModal: React.FC<
 							)}
 						</div>
 					</div>
+
+					{/* Several bank lines on the same contract, added from here (the line itself always goes) */}
+					{modoIndividual && movimento?.id != null && (
+						<div className="col-span-2 rounded border border-gray-200 bg-gray-50 p-3" data-testid="lancamentos-do-contrato">
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<div>
+									<p className="text-sm font-semibold text-gray-800">Lançamentos deste contrato</p>
+									<p className="text-xs text-gray-600">
+										Um contrato pode ter mais de um lançamento (vários créditos recebidos ou vários débitos pagando a mesma parcela).
+									</p>
+								</div>
+								<button
+									type="button"
+									onClick={() => setSeletorOutrosAberto(true)}
+									className="bg-white border border-orange-400 text-orange-700 hover:bg-orange-50 px-3 py-1.5 rounded text-sm flex items-center gap-2"
+								>
+									<FontAwesomeIcon icon={faPlus} />
+									Adicionar outros lançamentos
+								</button>
+							</div>
+							<ul className="mt-2 divide-y divide-gray-200 text-sm">
+								{lancamentosContrato.map((m) => (
+									<li key={m.id} className="flex items-center justify-between gap-2 py-1.5">
+										<span className="min-w-0 truncate">
+											{formatDateOnlyPtBr(m.dtMovimento?.slice(0, 10))} · {m.historico}
+											{m.id === movimento.id && <span className="ml-2 text-xs text-gray-500">(este lançamento)</span>}
+										</span>
+										<span className="flex items-center gap-2 shrink-0">
+											<span className={m.tipoMovimento === 'D' ? 'text-red-600' : 'text-green-700'}>{brl(m.valor)}</span>
+											{m.id !== movimento.id && (
+												<button
+													type="button"
+													className="text-gray-400 hover:text-red-600 px-1"
+													title="Tirar da lista"
+													aria-label={`Tirar ${m.historico} da lista`}
+													onClick={() => setOutrosLancamentos((l) => l.filter((x) => x.id !== m.id))}
+												>
+													<FontAwesomeIcon icon={faTimes} />
+												</button>
+											)}
+										</span>
+									</li>
+								))}
+							</ul>
+							{lancamentosContrato.length > 1 && (
+								<p className="mt-1 text-xs text-gray-700">
+									Ao salvar, os {lancamentosContrato.length} lançamentos ficam ligados ao contrato.
+									{debitosEmJogo.length > 1 && ` Para liquidar uma parcela com os ${debitosEmJogo.length} débitos (${brl(somaDebitos(debitosEmJogo))}), use o botão da parcela.`}
+								</p>
+							)}
+						</div>
+					)}
 
 					{financiamentoSelecionado && (
 						<div className="mt-6 col-span-2">
@@ -1748,12 +1892,13 @@ const ConciliaPlanoContasModal: React.FC<
 												</td>
 												<td className="p-2 text-right">
 													<div className="flex justify-end">
-														{parcela.status !== 'Liquidado' && movimento.tipoMovimento === 'D' && (
+														{parcela.status !== 'Liquidado' && debitosEmJogo.length > 0 && (
 															<button
 																onClick={() => {
 																	setSelectedParcela(parcela);
 																	setLiquidationDate(todayLocalIsoDate());
 																	setLiquidacaoMenor('parcial');
+																	setDebitosLiquidacao(debitosEmJogo.map((d) => d.id));
 																	setLiquidationModalOpen(true);
 																}}
 																className="bg-blue-600 hover:bg-blue-700 text-white px-2 py-1.5 text-sm rounded-md flex items-center gap-2 transition-colors"
@@ -2010,6 +2155,17 @@ const ConciliaPlanoContasModal: React.FC<
 					onConfirmar={aplicarDetalheItens}
 				/>
 			)}
+			{modoIndividual && movimento?.id != null && (
+				<SeletorOutrosLancamentos
+					isOpen={seletorOutrosAberto}
+					onClose={() => setSeletorOutrosAberto(false)}
+					movimentoBase={movimento}
+					idContrato={financiamentoSelecionado?.id ?? null}
+					nomeContrato={(id) => financiamentos.find((f) => f.id == id)?.numeroContrato}
+					jaEscolhidos={outrosLancamentos}
+					onConfirmar={setOutrosLancamentos}
+				/>
+			)}
 			<ModalFinanciamento
 				isOpen={modalFinanciamentoOpen}
 				onClose={(gravacaoIncompleta?: boolean) => {
@@ -2032,9 +2188,9 @@ const ConciliaPlanoContasModal: React.FC<
 							resultadoList: [],
 						};
 						try {
-							// Several lines selected: every one of them is linked to the new contract
-							if (movimentosSelecionados.length > 1 && onConciliaMultiplos) {
-								await onConciliaMultiplos(montarMovimentosLote(movimentosSelecionados, dadosFinanciamento));
+							// Several lines (selected in the list or added here): every one of them is linked to the new contract
+							if (lancamentosContrato.length > 1 && onConciliaMultiplos) {
+								await onConciliaMultiplos(montarMovimentosLote(lancamentosContrato, dadosFinanciamento));
 							} else {
 								await handleConcilia(dadosFinanciamento);
 							}
@@ -2115,6 +2271,37 @@ const ConciliaPlanoContasModal: React.FC<
 								/>
 							</div>
 
+							{liquidacaoComVariosDebitos ? (
+								<fieldset className="rounded border border-gray-200 p-3" data-testid="debitos-da-parcela">
+									<legend className="px-1 text-sm font-medium text-gray-700">Débitos que pagam esta parcela</legend>
+									<ul className="space-y-1 text-sm">
+										{debitosEmJogo.map((d) => (
+											<li key={d.id}>
+												<label className="flex items-center justify-between gap-2 cursor-pointer">
+													<span className="flex items-center gap-2 min-w-0">
+														<input
+															type="checkbox"
+															checked={debitosLiquidacao.includes(d.id)}
+															onChange={() =>
+																setDebitosLiquidacao((l) => (l.includes(d.id) ? l.filter((x) => x !== d.id) : [...l, d.id]))
+															}
+														/>
+														<span className="truncate">
+															{formatDateOnlyPtBr(d.dtMovimento?.slice(0, 10))} · {d.historico}
+														</span>
+													</span>
+													<span className="text-red-600 whitespace-nowrap">{brl(Math.abs(d.valor))}</span>
+												</label>
+											</li>
+										))}
+									</ul>
+									<p className="mt-2 flex justify-between text-sm font-semibold border-t pt-2">
+										<span>Total dos débitos marcados</span>
+										<span>{brl(somaDebitos(debitosEscolhidosLiquidacao))}</span>
+									</p>
+									<p className="text-xs text-gray-500 mt-1">Cada débito liquida a sua parte da parcela.</p>
+								</fieldset>
+							) : (
 							<div>
 								<label className="block text-sm font-medium text-gray-700 mb-1">
 									Valor da Liquidação <span className="text-red-500">*</span>
@@ -2129,11 +2316,12 @@ const ConciliaPlanoContasModal: React.FC<
 									placeholder="R$ 0,00 (ex: 1.500,00)"
 									className="w-full p-2 border border-gray-300 rounded"
 								/>
-								<p className="text-xs text-gray-500 mt-1">Valor do movimento: {brl(Math.abs(movimento.valor || 0))}</p>
+								<p className="text-xs text-gray-500 mt-1">Valor do movimento: {brl(Math.abs((debitosEscolhidosLiquidacao[0] ?? movimento).valor || 0))}</p>
 							</div>
+							)}
 
 							{(() => {
-								const pago = valorMonetarioPositivo(liquidationValor);
+								const pago = liquidacaoComVariosDebitos ? somaDebitos(debitosEscolhidosLiquidacao) : valorMonetarioPositivo(liquidationValor);
 								if (pago === null || !pagamentoMenorQueParcela(selectedParcela.valor, pago)) return null;
 								const resto = Math.round((selectedParcela.valor - pago) * 100) / 100;
 								return (
@@ -2195,7 +2383,12 @@ const ConciliaPlanoContasModal: React.FC<
 								</button>
 								<button
 									onClick={handleLiquidarParcela}
-									disabled={!liquidationDate || valorMonetarioPositivo(liquidationValor) === null}
+									disabled={
+										!liquidationDate ||
+										(liquidacaoComVariosDebitos
+											? debitosEscolhidosLiquidacao.length === 0
+											: valorMonetarioPositivo(liquidationValor) === null)
+									}
 									className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
 								>
 									Liquidar

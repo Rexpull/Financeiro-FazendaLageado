@@ -74,6 +74,27 @@ export const listarParcelasFinanciamento = async (idFinanciamento: number): Prom
  * Partial payment: the parcela is split on the server in one transaction — the part paid now, liquidated by
  * the bank movement, and the rest, still open on the same due date (backend utils/pagamentoParcial).
  */
+export type ResultadoVariosDebitos = {
+	partes: Array<{ valor: number; idMovimentoBancario: number; idParcela: number }>;
+	idParcelaRestante: number | null;
+	valorRestante: number | null;
+};
+
+/** One parcela paid by several debits at once (the server splits it, one liquidated part per debit). */
+export const pagarParcelaComVariosDebitos = async (
+	idParcela: number,
+	dados: { pagamentos: Array<{ valor: number; idMovimentoBancario: number }>; dt_liquidacao: string; quitar: boolean },
+): Promise<ResultadoVariosDebitos> => {
+	const res = await fetch(`${API_URL}/api/parcelaFinanciamento/${idParcela}/pagamento-varios-debitos`, {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(dados),
+	});
+	const corpo = (await res.json().catch(() => null)) as { error?: string } | null;
+	if (!res.ok) throw new Error(corpo?.error || 'Não foi possível liquidar a parcela com os débitos escolhidos.');
+	return corpo as unknown as ResultadoVariosDebitos;
+};
+
 export const pagarParcelaParcialmente = async (
 	idParcela: number,
 	dados: { valorPago: number; dt_liquidacao: string; idMovimentoBancario: number },

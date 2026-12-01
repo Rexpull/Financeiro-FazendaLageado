@@ -84,6 +84,26 @@ export class ParcelaFinanciamentoController {
 				}
 			}
 
+			// One parcela paid by several debits: { pagamentos: [{ valor, idMovimentoBancario }], dt_liquidacao, quitar }
+			const variosDebitos = /^\/api\/parcelaFinanciamento\/(\d+)\/pagamento-varios-debitos$/.exec(pathname);
+			if (method === "POST" && variosDebitos) {
+				const jsonHeaders = { ...corsHeaders, "Content-Type": "application/json" };
+				const body = (await req.json().catch(() => null)) as { pagamentos?: unknown; dt_liquidacao?: unknown; quitar?: unknown } | null;
+				const dt = String(body?.dt_liquidacao ?? "");
+				const pagamentos = Array.isArray(body?.pagamentos)
+					? (body!.pagamentos as Array<{ valor?: unknown; idMovimentoBancario?: unknown }>).map((p) => ({ valor: Number(p?.valor), idMovimentoBancario: Number(p?.idMovimentoBancario) }))
+					: [];
+				if (!/^\d{4}-\d{2}-\d{2}$/.test(dt) || pagamentos.length === 0) {
+					return new Response(JSON.stringify({ error: "Informe a data de liquidação e os débitos que pagam a parcela." }), { status: 400, headers: jsonHeaders });
+				}
+				try {
+					const r = await this.repository.pagarComVariosDebitos(Number(variosDebitos[1]), { pagamentos, dt_liquidacao: dt, quitar: body?.quitar === true });
+					return new Response(JSON.stringify(r), { status: 200, headers: jsonHeaders });
+				} catch (error) {
+					return new Response(JSON.stringify({ error: (error as Error).message }), { status: 400, headers: jsonHeaders });
+				}
+			}
+
 			if (method === "PUT" && pathname.startsWith("/api/parcelaFinanciamento/")) {
 				const id = parseInt(pathname.split("/")[3]);
 				const body: ParcelaFinanciamento = await req.json();

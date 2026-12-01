@@ -1,7 +1,7 @@
 import { ParcelaFinanciamento } from "../models/ParcelaFinanciamento";
 import { hojeISO } from "../utils/relatorioFinanciamentos";
 import { RegistroEmUsoError, juntarLista, plural } from "../utils/verificarUsoRegistro";
-import { dividirParcela } from "../utils/pagamentoParcial";
+import { dividirParcela, dividirParcelaEntreDebitos, type PagamentoDebito } from "../utils/pagamentoParcial";
 
 export class ParcelaFinanciamentoRepository {
 	private db: D1Database;
@@ -280,6 +280,53 @@ export class ParcelaFinanciamentoRepository {
 				.bind(atual.idFinanciamento, divisao.restante, atual.status === 'Vencido' ? 'Vencido' : 'Aberto', atual.numParcela, atual.dt_lancamento ?? atual.dt_vencimento, atual.dt_vencimento),
 		]);
 		return { idParcelaPaga: id, idParcelaRestante: Number(inserida.meta.last_row_id), valorPago: divisao.pago, valorRestante: divisao.restante };
+	}
+
+	/**
+	 * One parcela paid by several debits (dividirParcelaEntreDebitos), in one transaction: the parcela becomes the
+	 * first debit's part, every other debit gets its own liquidated part (same number and due date), and what is
+	 * still open, if any, stays as one more part.
+	 */
+	async pagarComVariosDebitos(
+		id: number,
+		dados: { pagamentos: PagamentoDebito[]; dt_liquidacao: string; quitar: boolean },
+	): Promise<{ partes: Array<PagamentoDebito & { idParcela: number }>; idParcelaRestante: number | null; valorRestante: number | null }> {
+		const atual = await this.db
+			.prepare(`SELECT id, idFinanciamento, valor, status, numParcela, dt_lancamento, dt_vencimento, idMovimentoBancario FROM parcelaFinanciamento WHERE id = ?`)
+			.bind(id)
+			.first<{ id: number; idFinanciamento: number; valor: number; status: string; numParcela: number; dt_lancamento: string | null; dt_vencimento: string; idMovimentoBancario: number | null }>();
+		if (!atual) throw new Error('Parcela não encontrada.');
+		const divisao = dividirParcelaEntreDebitos(atual, dados.pagamentos, dados.quitar);
+		if (!divisao.ok) throw new Error(divisao.erro);
+		const lancamento = atual.dt_lancamento ?? atual.dt_vencimento;
+		const [primeira, ...outras] = divisao.partes;
+		const comandos = [
+			this.db
+				.prepare(`UPDATE parcelaFinanciamento SET valor = ?, status = 'Liquidado', dt_liquidacao = ?, idMovimentoBancario = ? WHERE id = ? AND status <> 'Liquidado' AND idMovimentoBancario IS NULL`)
+				.bind(primeira.valor, dados.dt_liquidacao, primeira.idMovimentoBancario, id),
+			...outras.map((p) =>
+				this.db
+					.prepare(
+						`INSERT INTO parcelaFinanciamento (idMovimentoBancario, idFinanciamento, valor, status, numParcela, dt_lancamento, dt_vencimento, dt_liquidacao)
+						 VALUES (?, ?, ?, 'Liquidado', ?, ?, ?, ?)`,
+					)
+					.bind(p.idMovimentoBancario, atual.idFinanciamento, p.valor, atual.numParcela, lancamento, atual.dt_vencimento, dados.dt_liquidacao),
+			),
+		];
+		if (divisao.restante != null) {
+			comandos.push(
+				this.db
+					.prepare(
+						`INSERT INTO parcelaFinanciamento (idMovimentoBancario, idFinanciamento, valor, status, numParcela, dt_lancamento, dt_vencimento, dt_liquidacao)
+						 VALUES (NULL, ?, ?, ?, ?, ?, ?, NULL)`,
+					)
+					.bind(atual.idFinanciamento, divisao.restante, atual.status === 'Vencido' ? 'Vencido' : 'Aberto', atual.numParcela, lancamento, atual.dt_vencimento),
+			);
+		}
+		const res = await this.db.batch(comandos);
+		const partes = divisao.partes.map((p, i) => ({ ...p, idParcela: i === 0 ? id : Number(res[i].meta.last_row_id) }));
+		const idParcelaRestante = divisao.restante != null ? Number(res[res.length - 1].meta.last_row_id) : null;
+		return { partes, idParcelaRestante, valorRestante: divisao.restante };
 	}
 
 	/** Refuses (RegistroEmUsoError → 409) parcelas in use; see assertPodeExcluir. */

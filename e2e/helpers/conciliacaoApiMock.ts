@@ -48,6 +48,9 @@ export type MovimentoMock = {
 	idPlanoContas?: number | null;
 	idCentroCustos?: number | null;
 	modalidadeMovimento?: string;
+	idFinanciamento?: number | null;
+	/** other day than the default one (YYYY-MM-DD) */
+	dia?: string;
 	/** line classified by a memória on import, and whether it was found by a similar name */
 	idMemoriaConciliacao?: number | null;
 	memoriaPorNomeParecido?: boolean;
@@ -70,8 +73,9 @@ const DIA = '2026-11-10T00:00:00.000Z';
 function completo(m: MovimentoMock) {
 	const abs = Math.abs(m.valor);
 	const tipo = m.valor < 0 ? 'D' : 'C';
+	const dia = m.dia ? `${m.dia}T00:00:00.000Z` : DIA;
 	return {
-		dtMovimento: DIA,
+		dtMovimento: dia,
 		saldo: 0,
 		ideagro: false,
 		parcelado: false,
@@ -124,7 +128,9 @@ export async function installConciliacaoMocks(
 			return route.fulfill(json([{ id: 1, idPlanoTransferenciaEntreContas: 171, idPlanoEntradaFinanciamentos: 197, idPlanoPagamentoFinanciamentos: 199 }]));
 		}
 		if (caminho === '/api/movBancario/paginado') {
-			const movimentos = [...linhas.values()];
+			// "Histórico contém" is honoured, like the worker (the other filters are not needed here)
+			const contem = (url.searchParams.get('historicoContem') ?? '').toLowerCase();
+			const movimentos = [...linhas.values()].filter((m) => !contem || String(m.historico).toLowerCase().includes(contem));
 			return route.fulfill(json({ movimentos, total: movimentos.length, currentPage: 1, totalPages: 1, hasNext: false, hasPrev: false }));
 		}
 		if (idMov && method === 'GET') return route.fulfill(json(linhas.get(Number(idMov[1])) ?? null));
