@@ -28,7 +28,7 @@ export const buscarDetalhamento = async (
 	tipo: string,
 	ano: string,
 	tipoAgrupamento: TipoAgrupamento = 'centros',
-	subtipo?: 'pagos' | 'contratados',
+	subtipo?: 'pagos' | 'contratados' | 'pagosBanco',
 	contas: string[] = [],
 ): Promise<MovimentoDetalhado[] | any[]> => {
 	const params = new URLSearchParams({ planoId, mes: String(mes), tipo, ano, tipoAgrupamento });
@@ -57,4 +57,23 @@ export const buscarFluxoCaixaAnoAnterior = async (ano: string, contas: string[],
 	const response = (await res.json()) as FluxoCaixaResponse | FluxoCaixaMes[];
 	// Compatibility: { dadosMensais } or the array itself
 	return Array.isArray(response) ? response : response.dadosMensais;
+};
+
+export type { SaldoMes } from '../../../backend/src/utils/fluxoResumo';
+
+/** Saldos of the year in the new Fluxo view (global, all accounts): informed or carried from the previous month. */
+export const buscarSaldosFluxo = async (ano: string | number): Promise<import('../../../backend/src/utils/fluxoResumo').SaldoMes[]> => {
+	const res = await fetch(`${API_URL}/api/fluxoCaixa/saldos?ano=${ano}`);
+	if (!res.ok) throw await erroDaResposta(res, 'Erro ao buscar o saldo inicial do fluxo');
+	return ((await res.json()) as { saldos: import('../../../backend/src/utils/fluxoResumo').SaldoMes[] }).saldos;
+};
+
+/** Informs the saldo inicial of a month ('YYYY-MM'); null goes back to carrying the previous month's saldo final. */
+export const salvarSaldoInicialFluxo = async (mes: string, valor: number | null): Promise<void> => {
+	const res = await fetch(`${API_URL}/api/fluxoCaixa/saldo-inicial`, {
+		method: 'PUT',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ mes, valor }),
+	});
+	if (!res.ok) throw await erroDaResposta(res, 'Não foi possível salvar o saldo inicial');
 };

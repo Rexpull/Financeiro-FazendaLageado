@@ -40,6 +40,9 @@ import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline";
 import ChevronLeftIcon from "@mui/icons-material/ChevronLeft";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import { NumericFormat } from "react-number-format";
+import * as XLSX from "xlsx";
+import FileDownloadOutlinedIcon from "@mui/icons-material/FileDownloadOutlined";
+import { nomeArquivoCaixa, pastaCaixaExcel } from "./caixaExcel";
 import { toast } from "react-toastify";
 import {
   atualizarLancamentoCaixa,
@@ -253,9 +256,20 @@ export const CaixaTab: React.FC<CaixaTabProps> = ({ anoSelecionado, mesSeleciona
           </Typography>
         </Box>
         {navegacao}
-        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setForm({ lancamento: null, data: dataPadrao() })}>
-          Nova movimentação prevista
-        </Button>
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+          {/* Daily table + financing parcelas + forecast movements of the month (asked by the client on 02/12/2026) */}
+          <Button
+            variant="outlined"
+            startIcon={<FileDownloadOutlinedIcon />}
+            disabled={!dados}
+            onClick={() => dados && XLSX.writeFile(pastaCaixaExcel(dados), nomeArquivoCaixa(dados))}
+          >
+            Exportar Excel
+          </Button>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={() => setForm({ lancamento: null, data: dataPadrao() })}>
+            Nova movimentação prevista
+          </Button>
+        </Box>
       </Box>
     </Paper>
   );

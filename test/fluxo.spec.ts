@@ -140,6 +140,32 @@ describe('Fluxo de Caixa (centros)', () => {
 		expect(somaDetalhe(det)).toBe(somaCredores(dadosMensais[2].financiamentos.contratados));
 	});
 
+	it('Créditos novos detail shows the contract date and the accounts where its credits came in (02/12/2026)', async () => {
+		await db.prepare(`INSERT INTO contaCorrente (id, tipo, idBanco, responsavel) VALUES (30, 'contaCorrente', 1, 'SICREDI JPT')`).run();
+		await db
+			.prepare(
+				`INSERT INTO MovimentoBancario (id, dtMovimento, historico, idContaCorrente, valor, saldo, identificador_ofx, tipoMovimento, modalidadeMovimento, idFinanciamento) VALUES
+				 (50, '2025-03-11T00:00:00.000Z', 'LIBERACAO CREDITO', 30, 3000, 0, 'OFX-50', 'C', 'financiamento', 2),
+				 (51, '2025-03-12T00:00:00.000Z', 'LIBERACAO CREDITO 2', 24, 2000, 0, 'OFX-51', 'C', 'financiamento', 2),
+				 (52, '2025-03-13T00:00:00.000Z', 'LIBERACAO CREDITO 3', 30, 500, 0, 'OFX-52', 'C', 'financiamento', 2),
+				 (53, '2025-04-10T00:00:00.000Z', 'PARCELA PAGA', 24, -100, 0, 'OFX-53', 'D', 'financiamento', 2)`,
+			)
+			.run();
+		const det = (await detalhe('contratados', 2, 2025)) as Array<{ numeroContrato: string; dataContrato?: string | null; contas?: string[] }>;
+		const b = det.find((f) => f.numeroContrato === 'B')!;
+		expect(b.dataContrato).toBe('2025-03-10');
+		// each account once, debits (payments) ignored
+		expect(b.contas).toEqual(['BB GFS', 'SICREDI JPT']);
+		// Quitados keep their old shape (no date/accounts columns)
+		const pagos = (await detalhe('pagos', 9, 2025)) as Array<{ dataContrato?: unknown; contas?: unknown }>;
+		expect(pagos.every((f) => f.dataContrato === undefined && f.contas === undefined)).toBe(true);
+	});
+
+	it('Créditos novos of a contract with no credit linked: date filled, no account', async () => {
+		const det = (await detalhe('contratados', 2, 2025)) as Array<{ numeroContrato: string; dataContrato?: string | null; contas?: string[] }>;
+		expect(det.find((f) => f.numeroContrato === 'B')).toMatchObject({ dataContrato: '2025-03-10', contas: [] });
+	});
+
 	it('contract without banco/pessoa is counted in Quitados (key f_<id>, label = responsável)', async () => {
 		const { dadosMensais } = await postFluxo('/api/fluxoCaixa', '2025');
 		expect(dadosMensais[9].financiamentos.pagos).toEqual({

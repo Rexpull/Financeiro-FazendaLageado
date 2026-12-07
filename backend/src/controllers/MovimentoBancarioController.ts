@@ -10,6 +10,7 @@ import { CentroCustosRepository } from '../repositories/CentroCustosRepository';
 import { ParametroRepository } from '../repositories/ParametroRepository';
 import { PlanosFinanciamentoParametros } from '../utils/isMovimentoFinanciamento';
 import { montarFluxoCaixaAno, normalizarTipoAgrupamento, type FluxoCaixaAno, type TipoAgrupamentoFluxo } from '../utils/fluxoCaixaAno';
+import { INICIO_FLUXO_SALDO, chaveMes, resumoMesFluxo, saldosDoAno } from '../utils/fluxoResumo';
 import { TransferenciaInvalidaError, validarTransferencia } from '../utils/transferencia';
 import { MemoriaConciliacaoRepository, type ResultadoLembrar } from '../repositories/MemoriaConciliacaoRepository';
 import { assinaturaClassificacao } from '../utils/memoriaConciliacao';
@@ -273,6 +274,19 @@ export class MovimentoBancarioController {
 				return new Response(JSON.stringify(dados), {
 					headers: { ...corsHeaders, 'Content-Type': 'application/json' },
 				});
+			}
+
+			// "Movimentações sem efeito" of a period: ?dataInicio=YYYY-MM-DD&dataFim=YYYY-MM-DD[&contaId=]
+			if (method === 'GET' && pathname === '/api/relatorio/sem-efeito') {
+				const jsonHeaders = { ...corsHeaders, 'Content-Type': 'application/json' };
+				const dataInicio = url.searchParams.get('dataInicio') ?? '';
+				const dataFim = url.searchParams.get('dataFim') ?? '';
+				const contaId = Number(url.searchParams.get('contaId')) || undefined;
+				if (!/^\d{4}-\d{2}-\d{2}$/.test(dataInicio) || !/^\d{4}-\d{2}-\d{2}$/.test(dataFim) || dataInicio > dataFim) {
+					return new Response(JSON.stringify({ error: 'Informe o período (data inicial e final).' }), { status: 400, headers: jsonHeaders });
+				}
+				const linhas = await this.movBancarioRepository.getRelatorioSemEfeito({ dataInicio, dataFim, contaId });
+				return new Response(JSON.stringify(linhas), { headers: jsonHeaders });
 			}
 
 			if (method === 'GET' && pathname === '/api/relatorio/itens-classificados') {
@@ -575,7 +589,10 @@ export class MovimentoBancarioController {
 				// Movements (MovimentoDetalhado) or, for financiamentos, contracts with parcelas (FinanciamentoDetalhadoDTO)
 				let movimentos: unknown[] = [];
 
-				if (tipo === 'financiamentos') {
+				if (tipo === 'financiamentos' && subtipo === 'pagosBanco') {
+					// New Fluxo view: "Pagos" = debits classified as financiamento in the selected accounts
+					movimentos = await this.movBancarioRepository.getDetalhePagosBanco(mes, ano, contas);
+				} else if (tipo === 'financiamentos') {
 					const credorKey = urlObj.searchParams.get('planoId') || '';
 					if (credorKey === 'todos') {
 						// Fluxo (centros): Quitados / Créditos novos of the month, every contract — same rule as the
@@ -604,6 +621,39 @@ export class MovimentoBancarioController {
 					headers: { ...corsHeaders, 'Content-Type': 'application/json' },
 					status: 200,
 				});
+			}
+
+			// Fluxo saldos of a year (global, all accounts): ?ano=YYYY → [{ mes, saldoInicial, saldoFinal, informado }]
+			if (method === 'GET' && pathname === '/api/fluxoCaixa/saldos') {
+				const jsonHeaders = { ...corsHeaders, 'Content-Type': 'application/json' };
+				const ano = Number(url.searchParams.get('ano'));
+				if (!Number.isInteger(ano) || ano < 2000 || ano > INICIO_FLUXO_SALDO.ano + 30) {
+					return new Response(JSON.stringify({ error: 'Ano inválido.' }), { status: 400, headers: jsonHeaders });
+				}
+				const informados = await this.movBancarioRepository.fluxoSaldos().listar();
+				const geracao: Record<string, number> = {};
+				if (ano >= INICIO_FLUXO_SALDO.ano) {
+					const contas = await this.movBancarioRepository.idsDeTodasAsContas();
+					// every year from the início do controle: the saldo carries month to month
+					for (let a = INICIO_FLUXO_SALDO.ano; a <= ano; a++) {
+						const fluxo = await this.gerarFluxoCaixaAno(String(a), contas, 'centros');
+						fluxo.dadosMensais.forEach((m, i) => (geracao[chaveMes(a, i + 1)] = resumoMesFluxo(m).geracao));
+					}
+				}
+				return new Response(JSON.stringify({ saldos: saldosDoAno(ano, geracao, informados), informados }), { headers: jsonHeaders });
+			}
+
+			// Informs (or clears, valor null) the Fluxo saldo inicial of a month: { mes: 'YYYY-MM', valor }
+			if (method === 'PUT' && pathname === '/api/fluxoCaixa/saldo-inicial') {
+				const jsonHeaders = { ...corsHeaders, 'Content-Type': 'application/json' };
+				const body = (await req.json().catch(() => null)) as { mes?: unknown; valor?: unknown } | null;
+				const m = /^(\d{4})-(\d{2})$/.exec(String(body?.mes ?? ''));
+				const valor = body?.valor === null ? null : Number(body?.valor);
+				if (!m || Number(m[2]) < 1 || Number(m[2]) > 12 || (valor !== null && (!Number.isFinite(valor) || Math.abs(valor) > 1e12))) {
+					return new Response(JSON.stringify({ error: 'Informe o mês (AAAA-MM) e o valor do saldo.' }), { status: 400, headers: jsonHeaders });
+				}
+				await this.movBancarioRepository.fluxoSaldos().salvar(Number(m[1]), Number(m[2]), valor === null ? null : Math.round(valor * 100) / 100);
+				return new Response(JSON.stringify({ mes: body!.mes, valor }), { headers: jsonHeaders });
 			}
 
 			if (method === 'POST' && (pathname === '/api/fluxoCaixa' || pathname === '/api/fluxoCaixa/anoAnterior')) {

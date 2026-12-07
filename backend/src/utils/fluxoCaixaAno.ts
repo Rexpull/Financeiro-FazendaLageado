@@ -24,7 +24,14 @@ export function normalizarTipoAgrupamento(raw: unknown): TipoAgrupamentoFluxo {
 }
 
 export type ValorCredor = { valor: number; descricao: string };
-export type FinanciamentosMesCentros = { pagos: Record<string, ValorCredor>; contratados: Record<string, ValorCredor> };
+export type FinanciamentosMesCentros = {
+	pagos: Record<string, ValorCredor>;
+	contratados: Record<string, ValorCredor>;
+	/** Debits classified as financiamento in the selected accounts: what actually left the bank (client, 02/12/2026) */
+	pagosBanco?: number;
+	/** Credits classified as financiamento in the selected accounts: what actually came in */
+	creditosBanco?: number;
+};
 
 type Nomeado = { id: number; nome: string };
 export type FinanciamentoFluxo = Pick<Financiamento, 'id' | 'idPessoa' | 'idBanco' | 'responsavel' | 'numeroContrato' | 'dataContrato'> & {
@@ -224,7 +231,19 @@ export function montarFluxoCaixaAno(e: EntradaFluxoCaixaAno): FluxoCaixaAno {
 		}
 
 		const financiamentosMes = financiamentosMensaisFluxo(ano, e.financiamentos, e.pessoas, e.bancos, e.renegociacoes);
-		financiamentosMes.forEach((f, i) => (dadosMensais[i].financiamentos = f));
+		// Cash side of financing, from the bank lines of the selected accounts (in cents, like the rest)
+		const pagosBanco = Array<number>(12).fill(0);
+		const creditosBanco = Array<number>(12).fill(0);
+		for (const mov of e.movimentos) {
+			if (mov.modalidadeMovimento !== 'financiamento' || !contas.includes(mov.idContaCorrente)) continue;
+			if (typeof mov.dtMovimento !== 'string' || !mov.dtMovimento.startsWith(ano)) continue;
+			const mes = mesNoAno(mov.dtMovimento, ano);
+			if (mes === null) continue;
+			const cent = Math.round(Math.abs(Number(mov.valor) || 0) * 100);
+			if (ehCredito(mov)) creditosBanco[mes] += cent;
+			else pagosBanco[mes] += cent;
+		}
+		financiamentosMes.forEach((f, i) => (dadosMensais[i].financiamentos = { ...f, pagosBanco: pagosBanco[i] / 100, creditosBanco: creditosBanco[i] / 100 }));
 	} else {
 		// Planos de contas (legacy layout, not reachable from the UI)
 		const planoPorId = new Map(planos.map((p) => [p.id, p]));

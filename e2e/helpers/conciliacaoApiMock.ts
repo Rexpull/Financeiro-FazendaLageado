@@ -125,7 +125,7 @@ export async function installConciliacaoMocks(
 		if (caminho === '/api/centro-custos') return route.fulfill(json(CENTROS));
 		if (caminho === '/api/financiamento' && method === 'GET') return route.fulfill(json(opts.financiamentos ?? []));
 		if (caminho === '/api/parametro') {
-			return route.fulfill(json([{ id: 1, idPlanoTransferenciaEntreContas: 171, idPlanoEntradaFinanciamentos: 197, idPlanoPagamentoFinanciamentos: 199 }]));
+			return route.fulfill(json([{ id: 1, idPlanoTransferenciaEntreContas: 171, idPlanoEntradaFinanciamentos: 197, idPlanoPagamentoFinanciamentos: 199, idPlanoAplicacaoResgateInvestimentos: 233, idPlanoEstornos: 309 }]));
 		}
 		if (caminho === '/api/movBancario/paginado') {
 			// "Histórico contém" is honoured, like the worker (the other filters are not needed here)

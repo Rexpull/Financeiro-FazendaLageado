@@ -164,3 +164,21 @@ test.describe('Caixa: seletor do saldo inicial em tela pequena', () => {
 		expect(api.puts[0].valor).toBe(-1500);
 	});
 });
+
+test.describe('Caixa: exportar para o Excel (02/12/2026)', () => {
+	test('baixa a planilha do mês com o caixa diário e as movimentações previstas', async ({ page }) => {
+		await instalarCaixa(page, 600000);
+		await abrirCaixa(page);
+		const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Exportar Excel' }).click()]);
+		expect(download.suggestedFilename()).toMatch(/^caixa_\d{4}-\d{2}\.xlsx$/);
+		const XLSX = await import('xlsx');
+		const caminho = await download.path();
+		const { readFileSync } = await import('node:fs');
+		const wb = XLSX.read(readFileSync(caminho));
+		expect(wb.SheetNames).toEqual(['Resumo', 'Caixa diário', 'Financiamentos', 'Movimentações previstas']);
+		const previstas = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets['Movimentações previstas']);
+		expect(previstas).toEqual([expect.objectContaining({ Tipo: 'Saída', Descrição: 'Arrendamentos', Valor: -80000 })]);
+		const resumo = XLSX.utils.sheet_to_json<Record<string, unknown>>(wb.Sheets['Resumo']);
+		expect(resumo.find((l) => l.Item === 'Saldo inicial')?.Valor).toBe(600000);
+	});
+});

@@ -14,6 +14,9 @@ export type FluxoMesCentrosInput = {
 	financiamentos?: {
 		pagos?: Record<string, { valor: number }>;
 		contratados?: Record<string, { valor: number }>;
+		/** debits classified as financiamento in the selected accounts (new view's "Pagos") */
+		pagosBanco?: number;
+		creditosBanco?: number;
 	};
 };
 

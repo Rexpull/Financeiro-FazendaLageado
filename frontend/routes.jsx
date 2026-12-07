@@ -13,6 +13,7 @@ import Matriculas from "./src/pages/Cadastro/Matricula";
 import ConciliacaoBancaria from "./src/pages/Financeiro/ConciliacaoBancaria";
 import Financiamento from "./src/pages/Financeiro/Financiamento";
 import FluxoDeCaixa from "./src/pages/Financeiro/FluxoDeCaixa";
+import RelatorioSemEfeito from "./src/pages/Relatorios/RelatorioSemEfeito";
 import RelatorioCentroCustos from "./src/pages/Relatorios/RelatorioCentroCustos";
 import RelatorioItensClassificados from "./src/pages/Relatorios/RelatorioItensClassificados";
 import RelatorioFinanciamentos from "./src/pages/Relatorios/RelatorioFinanciamentos";
@@ -57,6 +58,7 @@ const MainLayoutWithLoading = React.memo(() => {
             <Route path="relatorios/itens-classificados" element={<RelatorioItensClassificados />} />
             <Route path="relatorios/financiamentos" element={<RelatorioFinanciamentos />} />
             <Route path="relatorios/fluxo-de-caixa" element={<FluxoDeCaixa />} />
+            <Route path="relatorios/sem-efeito" element={<RelatorioSemEfeito />} />
             <Route path="parametros" element={<Parametros />} />
           </Route>
         </Route>

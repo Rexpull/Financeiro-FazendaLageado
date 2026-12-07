@@ -33,6 +33,8 @@ import {
 	validarTransferencia,
 } from '../utils/transferencia';
 import * as XLSX from 'xlsx';
+import { grupoSemEfeito, type LinhaSemEfeito, type ParametrosSemEfeito } from '../utils/semEfeito';
+import { FluxoSaldoRepository } from './FluxoSaldoRepository';
 import { sqlMovimentoClassificado, sqlMovimentoPendente } from '../utils/isMovimentoPendenteConcilacao';
 import {
 	carregarPlanosExclusaoResultado,
@@ -80,6 +82,46 @@ export class MovimentoBancarioRepository {
 		this.parcelaRepo = new ParcelaFinanciamentoRepository(db);
 		this.movimentoCentroCustosRepo = new MovimentoCentroCustosRepository(db);
 		this.memoriaRepo = new MemoriaConciliacaoRepository(db);
+	}
+
+	/** Saldo inicial of the Fluxo de Caixa (global), same database. */
+	fluxoSaldos(): FluxoSaldoRepository {
+		return new FluxoSaldoRepository(this.db);
+	}
+
+	/** Ids of every bank account (the Fluxo saldo is global: all accounts). */
+	async idsDeTodasAsContas(): Promise<number[]> {
+		const { results } = await this.db.prepare(`SELECT id FROM contaCorrente ORDER BY id`).all<{ id: number }>();
+		return results.map((r) => Number(r.id));
+	}
+
+	/** Fluxo "Pagos" of the month: debits classified as financiamento in the accounts (what left the bank). */
+	async getDetalhePagosBanco(mes: number, ano: number, contas: number[]): Promise<MovimentoDetalhado[]> {
+		const contasSql = contas.length > 0 ? ` AND mb.idContaCorrente IN (${contas.map(() => '?').join(',')})` : '';
+		const { results } = await this.db
+			.prepare(
+				`SELECT mb.id, mb.dtMovimento, mb.historico, ABS(mb.valor) AS valor, f.numeroContrato,
+				        cc.responsavel, cc.numConta, cc.numCartao, b.nome AS bancoNome
+				 FROM MovimentoBancario mb
+				 LEFT JOIN Financiamento f ON f.id = mb.idFinanciamento
+				 LEFT JOIN ContaCorrente cc ON cc.id = mb.idContaCorrente
+				 LEFT JOIN Banco b ON b.id = cc.idBanco
+				 WHERE mb.modalidadeMovimento = 'financiamento'
+				   AND (mb.tipoMovimento = 'D' OR (mb.tipoMovimento IS NULL AND mb.valor < 0))
+				   AND CAST(strftime('%Y', mb.dtMovimento) AS INTEGER) = ?
+				   AND CAST(strftime('%m', mb.dtMovimento) AS INTEGER) = ?
+				   ${contasSql}
+				 ORDER BY mb.dtMovimento, mb.id`,
+			)
+			.bind(ano, mes + 1, ...contas)
+			.all();
+		return (results as any[]).map((row) => ({
+			id: row.id,
+			data: row.dtMovimento,
+			descricao: row.numeroContrato ? `${row.historico} · contrato ${row.numeroContrato}` : row.historico,
+			valor: Number(row.valor),
+			conta: row.responsavel || `${row.bancoNome || 'Banco'} - ${row.numConta || row.numCartao || '???'}`,
+		}));
 	}
 
 	private normalizeIncomingMovimento(movimento: MovimentoBancario): MovimentoBancario {
@@ -1962,6 +2004,35 @@ export class MovimentoBancarioRepository {
 		return Array.from(financiamentosMap.values());
 	}
 
+	/** "Movimentações sem efeito" of the period (transferência), each with its group (utils/semEfeito). */
+	async getRelatorioSemEfeito(filtro: { dataInicio: string; dataFim: string; contaId?: number }): Promise<LinhaSemEfeito[]> {
+		const params = (await this.db
+			.prepare(`SELECT idPlanoTransferenciaEntreContas, idPlanoAplicacaoResgateInvestimentos, idPlanoEstornos FROM parametros ORDER BY id LIMIT 1`)
+			.first()) as ParametrosSemEfeito | null;
+		const binds: Array<string | number> = [filtro.dataInicio, filtro.dataFim];
+		if (filtro.contaId) binds.push(filtro.contaId);
+		const { results } = await this.db
+			.prepare(
+				`SELECT mb.id, mb.dtMovimento, mb.historico, mb.valor, mb.tipoMovimento, mb.idContaCorrente, mb.idPlanoContas,
+				        COALESCE(cc.responsavel, 'Conta ' || mb.idContaCorrente) AS conta, b.codigo AS bancoCodigo
+				 FROM MovimentoBancario mb
+				 LEFT JOIN contaCorrente cc ON cc.id = mb.idContaCorrente
+				 LEFT JOIN banco b ON b.id = cc.idBanco
+				 WHERE mb.modalidadeMovimento = 'transferencia'
+				   AND DATE(mb.dtMovimento) >= DATE(?) AND DATE(mb.dtMovimento) <= DATE(?)
+				   ${filtro.contaId ? 'AND mb.idContaCorrente = ?' : ''}
+				 ORDER BY DATE(mb.dtMovimento), cc.responsavel, mb.id`,
+			)
+			.bind(...binds)
+			.all<Omit<LinhaSemEfeito, 'grupo'>>();
+		return results.map((r) => ({
+			...r,
+			valor: Number(r.valor),
+			bancoCodigo: r.bancoCodigo != null ? String(r.bancoCodigo) : null,
+			grupo: grupoSemEfeito(r.idPlanoContas, params),
+		}));
+	}
+
 	/**
 	 * Fluxo (centros) detail for the month across all lenders:
 	 * - pagos: parcelas liquidated in the month (same rule as "Quitados")
@@ -1982,7 +2053,7 @@ export class MovimentoBancarioRepository {
 			.prepare(
 				`
 				SELECT
-					f.id as idFinanciamento, f.numeroContrato, f.valor as valorFinanciamento, f.responsavel,
+					f.id as idFinanciamento, f.numeroContrato, f.valor as valorFinanciamento, f.responsavel, f.dataContrato,
 					p.nome as nomePessoa, b.nome as nomeBanco,
 					pf.id as idParcela, pf.numParcela, pf.valor as valorParcela, pf.dt_vencimento, pf.dt_liquidacao, pf.status
 				FROM Financiamento f
@@ -2031,6 +2102,28 @@ export class MovimentoBancarioRepository {
 				}));
 		}
 
+		// "Créditos novos": the accounts where each contract's credits came in (asked by the client on 02/12/2026)
+		const contasPorContrato = new Map<number, string[]>();
+		const idsContratos = [...new Set(linhas.map((r) => Number(r.idFinanciamento)))];
+		if (contratados && idsContratos.length > 0) {
+			const { results: contasRows } = await this.db
+				.prepare(
+					`SELECT DISTINCT mb.idFinanciamento, cc.responsavel AS conta
+					 FROM MovimentoBancario mb JOIN contaCorrente cc ON cc.id = mb.idContaCorrente
+					 WHERE mb.modalidadeMovimento = 'financiamento' AND mb.tipoMovimento = 'C'
+					   AND mb.idFinanciamento IN (${idsContratos.map(() => '?').join(',')})
+					 ORDER BY cc.responsavel`,
+				)
+				.bind(...idsContratos)
+				.all<{ idFinanciamento: number; conta: string | null }>();
+			for (const r of contasRows) {
+				if (!r.conta) continue;
+				const lista = contasPorContrato.get(Number(r.idFinanciamento)) ?? [];
+				lista.push(r.conta);
+				contasPorContrato.set(Number(r.idFinanciamento), lista);
+			}
+		}
+
 		const porContrato = new Map<number, FinanciamentoDetalhadoDTO>();
 		for (const row of linhas) {
 			if (!porContrato.has(row.idFinanciamento)) {
@@ -2040,6 +2133,9 @@ export class MovimentoBancarioRepository {
 					valorTotal: row.valorFinanciamento,
 					credor: row.nomeBanco || row.nomePessoa || 'Não identificado',
 					tomador: row.responsavel || undefined,
+					...(contratados
+						? { dataContrato: row.dataContrato ? String(row.dataContrato).slice(0, 10) : null, contas: contasPorContrato.get(Number(row.idFinanciamento)) ?? [] }
+						: {}),
 					parcelas: [],
 				});
 			}

@@ -14,5 +14,9 @@ export interface FinanciamentoDetalhadoDTO {
     credor: string;
     /** Borrower (Financiamento.responsavel), e.g. "GJN" */
     tomador?: string;
+    /** Contract date (YYYY-MM-DD), shown in "Créditos novos" */
+    dataContrato?: string | null;
+    /** Bank accounts where the contract's credits came in (linked bank lines), shown in "Créditos novos" */
+    contas?: string[];
     parcelas: ParcelaDetalhadaDTO[];
 } 

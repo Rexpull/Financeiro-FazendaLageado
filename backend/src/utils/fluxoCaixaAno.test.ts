@@ -133,7 +133,10 @@ describe('montarFluxoCaixaAno (centros)', () => {
 	});
 
 	it('fills quitados / créditos novos with the shared rule', () => {
-		expect(dadosMensais[9].financiamentos).toEqual(financiamentosMensaisFluxo('2026', FINANCIAMENTOS, pessoas, bancos)[9]);
+		const { pagosBanco, creditosBanco, ...contratos } = dadosMensais[9].financiamentos;
+		expect(contratos).toEqual(financiamentosMensaisFluxo('2026', FINANCIAMENTOS, pessoas, bancos)[9]);
+		// cash side, from the bank lines of the selected accounts (new Fluxo view, 02/12/2026)
+		expect({ pagosBanco, creditosBanco }).toEqual({ pagosBanco: 0, creditosBanco: 5000 });
 		expect(dadosMensais.every((m) => Object.keys(m.pendentesSelecao).length === 0)).toBe(true);
 	});
 });

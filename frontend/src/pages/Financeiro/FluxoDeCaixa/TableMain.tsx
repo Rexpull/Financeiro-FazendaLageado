@@ -5,7 +5,8 @@ import { toast } from 'react-toastify';
 import { listarContas } from '../../../services/contaCorrenteService';
 import { listarCentroCustos } from '../../../services/centroCustosService';
 import FiltroFluxoCaixaModal from './FiltroFluxoCaixaModal';
-import { buscarFluxoCaixa, buscarDetalhamento, buscarFluxoCaixaAnoAnterior } from '../../../services/fluxoCaixaService';
+import { buscarFluxoCaixa, buscarDetalhamento, buscarFluxoCaixaAnoAnterior, buscarSaldosFluxo, salvarSaldoInicialFluxo, type SaldoMes } from '../../../services/fluxoCaixaService';
+import FluxoResumoMensal from './FluxoResumoMensal';
 import ModalDetalhamento from './ModalDetalhamento';
 import { MovimentoDetalhado } from '../../../../../backend/src/models/MovimentoDetalhado';
 import { CentroCustos } from '../../../../../backend/src/models/CentroCustos';
@@ -33,7 +34,10 @@ function resumoFiltro(ano: string, selecionadas: number, total: number): string 
 const MovimentoBancarioTable: React.FC = () => {
 	const [dadosFluxo, setDadosFluxo] = useState<FluxoMesCentrosInput[]>([]);
 	const [dadosFluxoAnterior, setDadosFluxoAnterior] = useState<FluxoMesCentrosInput[]>([]);
-	const [activeTab, setActiveTab] = useState<'tabela' | 'grafico'>('tabela');
+	// 'resumo' = the client's sequential view (default, 02/12/2026); 'tabela' = by centro de custos
+	const [activeTab, setActiveTab] = useState<'resumo' | 'tabela' | 'grafico'>('resumo');
+	const [saldos, setSaldos] = useState<SaldoMes[] | null>(null);
+	const [erroSaldos, setErroSaldos] = useState(false);
 	const [modalPesquisaAberto, setModalPesquisaAberto] = useState(false);
 	// Starts true: the first load runs as soon as the accounts arrive
 	const [carregando, setCarregando] = useState(true);
@@ -73,6 +77,7 @@ const MovimentoBancarioTable: React.FC = () => {
 			setDadosFluxo(cortarAntesDoInicioFluxo(dados.dadosMensais as unknown as FluxoMesCentrosInput[], ano));
 			setDadosFluxoAnterior(cortarAntesDoInicioFluxo(dadosAnterior as unknown as FluxoMesCentrosInput[], Number(ano) - 1));
 			setMeses(MESES.map((mes) => `${mes}/${ano}`));
+			carregarSaldos(ano);
 		} catch (e) {
 			console.error('Erro ao gerar fluxo de caixa:', e instanceof Error ? e.message : e);
 			setErro('Não foi possível carregar o fluxo de caixa.');
@@ -80,6 +85,25 @@ const MovimentoBancarioTable: React.FC = () => {
 			setCarregando(false);
 		}
 	};
+
+	const carregarSaldos = async (ano: string) => {
+		try {
+			setErroSaldos(false);
+			setSaldos(await buscarSaldosFluxo(ano));
+		} catch (e) {
+			console.error('Erro ao buscar saldos do fluxo:', e);
+			setSaldos(null);
+			setErroSaldos(true);
+		}
+	};
+
+	const salvarSaldo = async (mesIdx: number, valor: number | null) => {
+		await salvarSaldoInicialFluxo(`${anoSelecionado}-${String(mesIdx + 1).padStart(2, '0')}`, valor);
+		toast.success(valor == null ? 'O mês volta a partir do saldo do mês anterior.' : 'Saldo inicial salvo.');
+		await carregarSaldos(anoSelecionado);
+	};
+
+	const todasContas = contasCorrentes.length > 0 && contasSelecionadas.length >= contasCorrentes.length;
 
 	useEffect(() => {
 		listarContas()
@@ -113,12 +137,12 @@ const MovimentoBancarioTable: React.FC = () => {
 		mes: number,
 		tipo: string,
 		descricao: string,
-		subtipoFinanciamento?: 'pagos' | 'contratados',
+		subtipoFinanciamento?: 'pagos' | 'contratados' | 'pagosBanco',
 	) => {
 		try {
 			const dados = await buscarDetalhamento(planoId, mes, tipo, anoSelecionado, 'centros', subtipoFinanciamento, contasSelecionadas);
 			setTituloDetalhamento(descricao);
-			if (tipo === 'financiamentos') {
+			if (tipo === 'financiamentos' && subtipoFinanciamento !== 'pagosBanco') {
 				setFinanciamentosDetalhados(dados as FinanciamentoDetalhadoDTO[]);
 				setModalFinanciamentoDetalhesAberto(true);
 			} else {
@@ -131,7 +155,7 @@ const MovimentoBancarioTable: React.FC = () => {
 		}
 	};
 
-	const abaClasse = (aba: 'tabela' | 'grafico') =>
+	const abaClasse = (aba: 'resumo' | 'tabela' | 'grafico') =>
 		`px-4 py-2 font-bold text-sm ${activeTab === aba ? 'text-orange-600 border-b-2 border-orange-600' : 'text-gray-500'}`;
 
 	return (
@@ -151,8 +175,11 @@ const MovimentoBancarioTable: React.FC = () => {
 				</div>
 
 				<div className="order-2 md:order-1 flex border-b border-gray-300 w-full md:w-auto">
+					<button className={abaClasse('resumo')} onClick={() => setActiveTab('resumo')}>
+						Fluxo do mês
+					</button>
 					<button className={abaClasse('tabela')} onClick={() => setActiveTab('tabela')}>
-						Tabela dos dados
+						Por centro de custos
 					</button>
 					<button className={abaClasse('grafico')} onClick={() => setActiveTab('grafico')}>
 						Gráfico dos dados
@@ -191,7 +218,27 @@ const MovimentoBancarioTable: React.FC = () => {
 				</div>
 			)}
 
-			{activeTab === 'tabela' ? (
+			{activeTab === 'resumo' ? (
+				carregando ? (
+					<div className="flex justify-center items-center h-64">
+						<div className="loader"></div>
+					</div>
+				) : (
+					<FluxoResumoMensal
+						dadosFluxo={dadosFluxo}
+						meses={meses}
+						ano={anoSelecionado}
+						saldos={todasContas ? saldos : null}
+						todasContas={todasContas}
+						erroSaldos={erroSaldos}
+						descricaoCentro={getDescricaoCentroCustos}
+						onDetalharCentro={(idCentro, mesIdx, tipo, descricao) => abrirDetalhamento(idCentro, mesIdx, tipo, descricao)}
+						onDetalharPagos={(mesIdx, descricao) => abrirDetalhamento('todos', mesIdx, 'financiamentos', descricao, 'pagosBanco')}
+						onDetalharNovos={(mesIdx, descricao) => abrirDetalhamento('todos', mesIdx, 'financiamentos', descricao, 'contratados')}
+						onSalvarSaldo={salvarSaldo}
+					/>
+				)
+			) : activeTab === 'tabela' ? (
 				<div className="max-w-full relative">
 					{carregando ? (
 						<div className="flex justify-center items-center h-64">

@@ -29,6 +29,8 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 		return a && m && d ? `${d}/${m}/${a}` : String(data);
 	};
 	const temTomador = financiamentos.some((f) => f.tomador);
+	// "Créditos novos" carry the contract date and the accounts where the credit came in
+	const contratosNovos = financiamentos.some((f) => f.dataContrato !== undefined);
 
 	const getStatusClass = (status: string) => {
 		if (status === 'Liquidado') return 'bg-green-100 text-green-800';
@@ -40,7 +42,7 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 	const valorNoMes = (fin: FinanciamentoDetalhadoDTO) =>
 		fin.parcelas.length > 0 ? fin.parcelas.reduce((pAcc, p) => pAcc + p.valor, 0) : fin.valorTotal;
 	const totalGeral = financiamentos.reduce((acc, fin) => acc + valorNoMes(fin), 0);
-	const colunas = temTomador ? 6 : 5;
+	const colunas = (temTomador ? 6 : 5) + (contratosNovos ? 2 : 0);
 
 	return (
 		<Modal
@@ -62,6 +64,12 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 						<tr>
 							<th className="text-left px-3 py-2 w-12"></th>
 							<th className="text-left px-3 py-2">Contrato</th>
+							{contratosNovos && <th className="text-left px-3 py-2">Data da contratação</th>}
+							{contratosNovos && (
+								<th className="text-left px-3 py-2" title="Conta onde o crédito do contrato entrou">
+									Conta
+								</th>
+							)}
 							<th className="text-left px-3 py-2">Banco / credor</th>
 							{temTomador && <th className="text-left px-3 py-2">Tomador</th>}
 							<th className="text-right px-3 py-2">Valor do contrato</th>
@@ -78,6 +86,12 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 										<FontAwesomeIcon icon={expandido[fin.id] ? faChevronDown : faChevronRight} />
 									</td>
 									<td className="px-3 py-2 font-semibold text-primary">{fin.numeroContrato}</td>
+									{contratosNovos && <td className="px-3 py-2 whitespace-nowrap">{formatarDataBR(fin.dataContrato)}</td>}
+									{contratosNovos && (
+										<td className="px-3 py-2" title={fin.contas?.length ? undefined : 'Nenhum crédito ligado a este contrato na conciliação'}>
+											{fin.contas?.length ? fin.contas.join(', ') : '—'}
+										</td>
+									)}
 									<td className="px-3 py-2">{fin.credor}</td>
 									{temTomador && <td className="px-3 py-2">{fin.tomador || '—'}</td>}
 									<td className="px-3 py-2 text-right text-gray-600 tabular-nums">{formatarMoeda(fin.valorTotal)}</td>

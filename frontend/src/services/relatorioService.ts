@@ -289,3 +289,19 @@ export const getRelatorioFinanciamentos = async (
 	if (!res.ok) throw new Error('Erro ao buscar relatório de financiamentos');
 	return res.json();
 };
+
+export type { LinhaSemEfeito, GrupoSemEfeito } from '../../../backend/src/utils/semEfeito';
+
+/** "Movimentações sem efeito" of a period (dates YYYY-MM-DD), optionally of one account. */
+export const getRelatorioSemEfeito = async (
+	dataInicio: string,
+	dataFim: string,
+	contaId?: number,
+): Promise<import('../../../backend/src/utils/semEfeito').LinhaSemEfeito[]> => {
+	const params = new URLSearchParams({ dataInicio, dataFim });
+	if (contaId) params.set('contaId', String(contaId));
+	const res = await fetch(`${API_URL}/api/relatorio/sem-efeito?${params}`);
+	const corpo = (await res.json().catch(() => null)) as { error?: string } | null;
+	if (!res.ok) throw new Error(corpo?.error || 'Não foi possível carregar o relatório.');
+	return corpo as unknown as import('../../../backend/src/utils/semEfeito').LinhaSemEfeito[];
+};

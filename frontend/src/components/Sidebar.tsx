@@ -260,7 +260,11 @@ const Sidebar = () => {
                     Financiamentos
                   </li>
                 </Link>
-              
+                <Link to="/relatorios/sem-efeito">
+                  <li className={`flex items-center gap-2 p-2 text-gray-800 hover:bg-gray-200 rounded-md cursor-pointer sub-menu-item ${isActive('/relatorios/sem-efeito')}`}>
+                    Movimentações sem efeito
+                  </li>
+                </Link>
               </ul>
             </li>
 
