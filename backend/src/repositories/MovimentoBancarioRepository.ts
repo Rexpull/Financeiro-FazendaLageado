@@ -89,14 +89,16 @@ export class MovimentoBancarioRepository {
 		return new FluxoSaldoRepository(this.db);
 	}
 
-	/** Ids of every bank account (the Fluxo saldo is global: all accounts). */
+	/** Ids of every bank account, the same list the screens get from /api/contas (the Fluxo saldo is global). */
 	async idsDeTodasAsContas(): Promise<number[]> {
-		const { results } = await this.db.prepare(`SELECT id FROM contaCorrente ORDER BY id`).all<{ id: number }>();
+		const { results } = await this.db.prepare(`SELECT c.id FROM contaCorrente c JOIN banco b ON c.idBanco = b.id ORDER BY c.id`).all<{ id: number }>();
 		return results.map((r) => Number(r.id));
 	}
 
 	/** Fluxo "Pagos" of the month: debits classified as financiamento in the accounts (what left the bank). */
 	async getDetalhePagosBanco(mes: number, ano: number, contas: number[]): Promise<MovimentoDetalhado[]> {
+		// no account selected: the cell is 0 (the Fluxo loads no bank lines), so the detail is empty too
+		if (contas.length === 0) return [];
 		const contasSql = contas.length > 0 ? ` AND mb.idContaCorrente IN (${contas.map(() => '?').join(',')})` : '';
 		const { results } = await this.db
 			.prepare(

@@ -42,6 +42,11 @@ async function instalar(page: Page, contas = [{ id: 24, responsavel: 'BB GFS', b
 			]);
 		if (url.pathname === '/api/fluxoCaixa' || url.pathname === '/api/fluxoCaixa/anoAnterior') return json({ dadosMensais: MESES, parcelasVincendasAnuais: {} });
 		if (url.pathname === '/api/fluxoCaixa/saldos') {
+			// another year answers late, with a saldo that must never show up on the current year
+			if (url.searchParams.get('ano') !== String(ANO)) {
+				await new Promise((r) => setTimeout(r, 2500));
+				return json({ saldos: Array.from({ length: 12 }, (_, i) => ({ mes: `x-${i}`, saldoInicial: 999999, saldoFinal: 999999, informado: true })), informados: {} });
+			}
 			const geracao = Object.fromEntries(MESES.map((m, i) => [`${ANO}-${String(i + 1).padStart(2, '0')}`, resumoMesFluxo(m).geracao]));
 			return json({ saldos: saldosDoAno(ANO, geracao, informados), informados });
 		}
@@ -164,6 +169,23 @@ test.describe('Fluxo de Caixa: novo visual', () => {
 		await expect(page.getByText('O saldo inicial e o saldo final são globais')).toBeVisible();
 		await expect(linhaMes(page, 'Nov').locator('td').nth(0)).toHaveText(/^—/);
 		await expect(linhaMes(page, 'Nov').locator('td').nth(10)).toHaveText('600');
+	});
+});
+
+test.describe('Fluxo de Caixa: troca rápida de ano (revisão 07/12/2026)', () => {
+	test.skip(ANO !== 2026, 'example data is for Nov/Dec 2026');
+	test('a resposta atrasada de outro ano não substitui o saldo do ano na tela', async ({ page }) => {
+		await instalar(page);
+		await page.goto('/relatorios/fluxo-de-caixa');
+		await expect(linhaMes(page, 'Nov').locator('td').nth(0)).toContainText('500');
+		for (const ano of [String(ANO + 1), String(ANO)]) {
+			await page.getByRole('button', { name: /Pesquisar Fluxo de Caixa/ }).click();
+			await page.locator('#fluxo-filtro-ano').selectOption(ano);
+			await page.getByRole('button', { name: 'Gerar Fluxo de Caixa' }).click();
+		}
+		await page.waitForTimeout(3500);
+		await expect(linhaMes(page, 'Nov').locator('td').nth(0)).toContainText('500');
+		await expect(page.getByTestId('fluxo-resumo')).not.toContainText('999.999');
 	});
 });
 

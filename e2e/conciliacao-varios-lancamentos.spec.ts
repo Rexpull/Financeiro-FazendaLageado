@@ -132,3 +132,44 @@ test('um débito sozinho continua como antes: sem lista de débitos, valor digit
 	await expect(page.getByTestId('debitos-da-parcela')).toHaveCount(0);
 	await expect(page.getByPlaceholder(/R\$ 0,00/)).toBeVisible();
 });
+
+test.describe('revisão de 07/12/2026', () => {
+	test('débito que já pagou uma parcela aparece desmarcado e bloqueado na lista', async ({ page }) => {
+		const PAGA = { ...PARCELA, id: 799, numParcela: 1, status: 'Liquidado', idMovimentoBancario: 1, dt_liquidacao: '2026-10-30' };
+		const ABERTA = { ...PARCELA, id: 800, numParcela: 2 };
+		await installConciliacaoMocks(page, { movimentos: [PIX_100, PIX_50, RECEBIDO, TARIFA], financiamentos: [{ ...CONTRATO, parcelasList: [PAGA, ABERTA] }, OUTRO] });
+		await page.goto('/financeiro/conciliacao-bancaria', { waitUntil: 'networkidle' });
+		await page.locator('tr', { hasText: PIX_100.historico }).first().locator('td').nth(3).click();
+		await page.getByTestId('lancamentos-do-contrato').getByRole('button', { name: 'Adicionar outros lançamentos' }).click();
+		const seletor = page.getByRole('dialog', { name: 'Adicionar outros lançamentos ao contrato' });
+		await seletor.locator('tr', { hasText: PIX_50.historico }).click();
+		await seletor.getByRole('button', { name: 'Adicionar', exact: true }).click();
+		await page.getByTitle('Liquidar parcela').click();
+		const debitos = page.getByTestId('debitos-da-parcela');
+		const usado = debitos.locator('label', { hasText: PIX_100.historico });
+		await expect(usado).toContainText('(já pagou a parcela 1)');
+		await expect(usado.getByRole('checkbox')).toBeDisabled();
+		await expect(usado.getByRole('checkbox')).not.toBeChecked();
+		await expect(debitos).toContainText(/Total dos débitos marcados\s*R\$\s50\.000,00/);
+	});
+
+	test('clique duplo em Liquidar envia uma vez só', async ({ page }) => {
+		const { chamadas } = await abrir(page);
+		await page.getByTestId('lancamentos-do-contrato').getByRole('button', { name: 'Adicionar outros lançamentos' }).click();
+		const seletor = page.getByRole('dialog', { name: 'Adicionar outros lançamentos ao contrato' });
+		await seletor.locator('tr', { hasText: PIX_50.historico }).click();
+		await seletor.getByRole('button', { name: 'Adicionar', exact: true }).click();
+		// slow server: the second click lands while the first request is still running
+		await page.route(`${MOCK_ORIGIN}/api/parcelaFinanciamento/**`, async (route) => {
+			chamadas.push({ url: new URL(route.request().url()).pathname, method: route.request().method(), body: route.request().postDataJSON() });
+			await new Promise((r) => setTimeout(r, 1500));
+			return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ partes: [], idParcelaRestante: null, valorRestante: null }) });
+		});
+		await page.getByTitle('Liquidar parcela').click();
+		await page.getByRole('button', { name: 'Liquidar', exact: true }).click();
+		await expect(page.getByRole('button', { name: 'Liquidando…' })).toBeDisabled();
+		await page.getByRole('button', { name: 'Liquidando…' }).click({ force: true });
+		await page.waitForTimeout(2500);
+		expect(chamadas.filter((c) => c.url.endsWith('/pagamento-varios-debitos'))).toHaveLength(1);
+	});
+});

@@ -187,6 +187,8 @@ const ConciliaPlanoContasModal: React.FC<
 	const [seletorOutrosAberto, setSeletorOutrosAberto] = useState(false);
 	// Debits that pay the parcela being liquidated (when more than one debit is in play)
 	const [debitosLiquidacao, setDebitosLiquidacao] = useState<number[]>([]);
+	// Liquidar in progress: the button stays disabled (a double click liquidated the parcela twice)
+	const [liquidando, setLiquidando] = useState(false);
 	const lancamentosContrato: MovimentoBancario[] = modoIndividual
 		? movimento?.id != null
 			? juntarLancamentos(movimento, outrosLancamentos)
@@ -1120,7 +1122,11 @@ const ConciliaPlanoContasModal: React.FC<
 		}
 	};
 
-	const debitosEscolhidosLiquidacao = debitosEmJogo.filter((d) => debitosLiquidacao.includes(d.id));
+	// A bank debit pays one parcela only: the ones already linked to a parcela of this contract can't be ticked again
+	const parcelaPagaPor = new Map(
+		(financiamentoSelecionado?.parcelasList ?? []).filter((p) => p.idMovimentoBancario != null).map((p) => [Number(p.idMovimentoBancario), p.numParcela]),
+	);
+	const debitosEscolhidosLiquidacao = debitosEmJogo.filter((d) => debitosLiquidacao.includes(d.id) && !parcelaPagaPor.has(d.id));
 	const liquidacaoComVariosDebitos = debitosEmJogo.length > 1;
 
 	/** One parcela paid by the chosen debits, split by the server in one go (one liquidated part per debit). */
@@ -1898,7 +1904,7 @@ const ConciliaPlanoContasModal: React.FC<
 																	setSelectedParcela(parcela);
 																	setLiquidationDate(todayLocalIsoDate());
 																	setLiquidacaoMenor('parcial');
-																	setDebitosLiquidacao(debitosEmJogo.map((d) => d.id));
+																	setDebitosLiquidacao(debitosEmJogo.filter((d) => !parcelaPagaPor.has(d.id)).map((d) => d.id));
 																	setLiquidationModalOpen(true);
 																}}
 																className="bg-blue-600 hover:bg-blue-700 text-white px-2 py-1.5 text-sm rounded-md flex items-center gap-2 transition-colors"
@@ -2275,25 +2281,30 @@ const ConciliaPlanoContasModal: React.FC<
 								<fieldset className="rounded border border-gray-200 p-3" data-testid="debitos-da-parcela">
 									<legend className="px-1 text-sm font-medium text-gray-700">Débitos que pagam esta parcela</legend>
 									<ul className="space-y-1 text-sm">
-										{debitosEmJogo.map((d) => (
+										{debitosEmJogo.map((d) => {
+											const jaPagou = parcelaPagaPor.get(d.id);
+											return (
 											<li key={d.id}>
-												<label className="flex items-center justify-between gap-2 cursor-pointer">
+												<label className={`flex items-center justify-between gap-2 ${jaPagou != null ? 'text-gray-400' : 'cursor-pointer'}`}>
 													<span className="flex items-center gap-2 min-w-0">
 														<input
 															type="checkbox"
-															checked={debitosLiquidacao.includes(d.id)}
+															checked={jaPagou == null && debitosLiquidacao.includes(d.id)}
+															disabled={jaPagou != null}
 															onChange={() =>
 																setDebitosLiquidacao((l) => (l.includes(d.id) ? l.filter((x) => x !== d.id) : [...l, d.id]))
 															}
 														/>
 														<span className="truncate">
 															{formatDateOnlyPtBr(d.dtMovimento?.slice(0, 10))} · {d.historico}
+															{jaPagou != null && <span className="ml-1 text-xs">(já pagou a parcela {jaPagou})</span>}
 														</span>
 													</span>
-													<span className="text-red-600 whitespace-nowrap">{brl(Math.abs(d.valor))}</span>
+													<span className={`${jaPagou != null ? '' : 'text-red-600'} whitespace-nowrap`}>{brl(Math.abs(d.valor))}</span>
 												</label>
 											</li>
-										))}
+												);
+											})}
 									</ul>
 									<p className="mt-2 flex justify-between text-sm font-semibold border-t pt-2">
 										<span>Total dos débitos marcados</span>
@@ -2382,8 +2393,17 @@ const ConciliaPlanoContasModal: React.FC<
 									Cancelar
 								</button>
 								<button
-									onClick={handleLiquidarParcela}
+									onClick={async () => {
+										if (liquidando) return;
+										setLiquidando(true);
+										try {
+											await handleLiquidarParcela();
+										} finally {
+											setLiquidando(false);
+										}
+									}}
 									disabled={
+										liquidando ||
 										!liquidationDate ||
 										(liquidacaoComVariosDebitos
 											? debitosEscolhidosLiquidacao.length === 0
@@ -2391,7 +2411,7 @@ const ConciliaPlanoContasModal: React.FC<
 									}
 									className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
 								>
-									Liquidar
+									{liquidando ? 'Liquidando…' : 'Liquidar'}
 								</button>
 							</div>
 						</div>

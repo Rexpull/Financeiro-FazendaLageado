@@ -26,6 +26,13 @@ describe('movimentações sem efeito (02/12/2026)', () => {
 		expect(grupoSemEfeito(171, { ...P, idPlanoTransferenciaEntreContas: null })).toBe('outros');
 	});
 
+	it('same rules as the Conciliação modal: legacy plano 233 is aplicação, estornos win a tie (review 07/12/2026)', () => {
+		expect(grupoSemEfeito(233, { idPlanoTransferenciaEntreContas: 171, idPlanoAplicacaoResgateInvestimentos: null, idPlanoEstornos: 309 })).toBe('aplicacoes');
+		expect(grupoSemEfeito(233, null)).toBe('aplicacoes');
+		expect(grupoSemEfeito(500, { idPlanoTransferenciaEntreContas: 500, idPlanoAplicacaoResgateInvestimentos: 500, idPlanoEstornos: 500 })).toBe('estornos');
+		expect(grupoSemEfeito(500, { idPlanoTransferenciaEntreContas: 500, idPlanoAplicacaoResgateInvestimentos: 500 })).toBe('aplicacoes');
+	});
+
 	it('entradas, saídas and net exact to the cent', () => {
 		expect(totaisSemEfeito([{ valor: 0.1 }, { valor: 0.2 }, { valor: -0.3 }, { valor: -145000 }])).toEqual({
 			entradas: 0.3,

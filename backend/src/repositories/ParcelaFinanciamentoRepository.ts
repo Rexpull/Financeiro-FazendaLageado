@@ -268,17 +268,20 @@ export class ParcelaFinanciamentoRepository {
 		if (!atual) throw new Error('Parcela não encontrada.');
 		const divisao = dividirParcela(atual, dados.valorPago);
 		if (!divisao.ok) throw new Error(divisao.erro);
-		const [, inserida] = await this.db.batch([
+		await this.assertDebitosLivres([dados.idMovimentoBancario]);
+		const [atualizada, inserida] = await this.db.batch([
 			this.db
 				.prepare(`UPDATE parcelaFinanciamento SET valor = ?, status = 'Liquidado', dt_liquidacao = ?, idMovimentoBancario = ? WHERE id = ? AND status <> 'Liquidado' AND idMovimentoBancario IS NULL`)
 				.bind(divisao.pago, dados.dt_liquidacao, dados.idMovimentoBancario, id),
 			this.db
 				.prepare(
+					// only when the UPDATE above changed the parcela: a second request racing the first inserts nothing
 					`INSERT INTO parcelaFinanciamento (idMovimentoBancario, idFinanciamento, valor, status, numParcela, dt_lancamento, dt_vencimento, dt_liquidacao)
-					 VALUES (NULL, ?, ?, ?, ?, ?, ?, NULL)`,
+					 SELECT NULL, ?, ?, ?, ?, ?, ?, NULL WHERE changes() = 1`,
 				)
 				.bind(atual.idFinanciamento, divisao.restante, atual.status === 'Vencido' ? 'Vencido' : 'Aberto', atual.numParcela, atual.dt_lancamento ?? atual.dt_vencimento, atual.dt_vencimento),
 		]);
+		if (!atualizada.meta.changes) throw new Error('Esta parcela acabou de ser liquidada por outra operação.');
 		return { idParcelaPaga: id, idParcelaRestante: Number(inserida.meta.last_row_id), valorPago: divisao.pago, valorRestante: divisao.restante };
 	}
 
@@ -296,19 +299,24 @@ export class ParcelaFinanciamentoRepository {
 			.bind(id)
 			.first<{ id: number; idFinanciamento: number; valor: number; status: string; numParcela: number; dt_lancamento: string | null; dt_vencimento: string; idMovimentoBancario: number | null }>();
 		if (!atual) throw new Error('Parcela não encontrada.');
-		const divisao = dividirParcelaEntreDebitos(atual, dados.pagamentos, dados.quitar);
+		// the values come from the bank lines themselves (never trust the amount sent by the screen)
+		const pagamentos = await this.valoresDosDebitos(dados.pagamentos.map((p) => Number(p.idMovimentoBancario)));
+		const divisao = dividirParcelaEntreDebitos(atual, pagamentos, dados.quitar);
 		if (!divisao.ok) throw new Error(divisao.erro);
+		await this.assertDebitosLivres(divisao.partes.map((p) => p.idMovimentoBancario));
 		const lancamento = atual.dt_lancamento ?? atual.dt_vencimento;
 		const [primeira, ...outras] = divisao.partes;
 		const comandos = [
 			this.db
 				.prepare(`UPDATE parcelaFinanciamento SET valor = ?, status = 'Liquidado', dt_liquidacao = ?, idMovimentoBancario = ? WHERE id = ? AND status <> 'Liquidado' AND idMovimentoBancario IS NULL`)
 				.bind(primeira.valor, dados.dt_liquidacao, primeira.idMovimentoBancario, id),
+			// each INSERT runs only if the previous statement changed a row (changes() = 1): when the UPDATE finds the
+			// parcela already liquidated (a double click racing the first request), nothing else is written
 			...outras.map((p) =>
 				this.db
 					.prepare(
 						`INSERT INTO parcelaFinanciamento (idMovimentoBancario, idFinanciamento, valor, status, numParcela, dt_lancamento, dt_vencimento, dt_liquidacao)
-						 VALUES (?, ?, ?, 'Liquidado', ?, ?, ?, ?)`,
+						 SELECT ?, ?, ?, 'Liquidado', ?, ?, ?, ? WHERE changes() = 1`,
 					)
 					.bind(p.idMovimentoBancario, atual.idFinanciamento, p.valor, atual.numParcela, lancamento, atual.dt_vencimento, dados.dt_liquidacao),
 			),
@@ -318,15 +326,48 @@ export class ParcelaFinanciamentoRepository {
 				this.db
 					.prepare(
 						`INSERT INTO parcelaFinanciamento (idMovimentoBancario, idFinanciamento, valor, status, numParcela, dt_lancamento, dt_vencimento, dt_liquidacao)
-						 VALUES (NULL, ?, ?, ?, ?, ?, ?, NULL)`,
+						 SELECT NULL, ?, ?, ?, ?, ?, ?, NULL WHERE changes() = 1`,
 					)
 					.bind(atual.idFinanciamento, divisao.restante, atual.status === 'Vencido' ? 'Vencido' : 'Aberto', atual.numParcela, lancamento, atual.dt_vencimento),
 			);
 		}
 		const res = await this.db.batch(comandos);
+		if (!res[0].meta.changes) throw new Error('Esta parcela acabou de ser liquidada por outra operação.');
 		const partes = divisao.partes.map((p, i) => ({ ...p, idParcela: i === 0 ? id : Number(res[i].meta.last_row_id) }));
 		const idParcelaRestante = divisao.restante != null ? Number(res[res.length - 1].meta.last_row_id) : null;
 		return { partes, idParcelaRestante, valorRestante: divisao.restante };
+	}
+
+	/** Bank debits by id with their own value (positive); refuses a missing line or a credit. */
+	private async valoresDosDebitos(ids: number[]): Promise<PagamentoDebito[]> {
+		const validos = ids.filter((id) => Number.isInteger(id) && id > 0);
+		if (validos.length !== ids.length || validos.length === 0) throw new Error('Lançamento bancário inválido.');
+		const { results } = await this.db
+			.prepare(`SELECT id, valor, tipoMovimento FROM MovimentoBancario WHERE id IN (${validos.map(() => '?').join(',')})`)
+			.bind(...validos)
+			.all<{ id: number; valor: number; tipoMovimento: string | null }>();
+		const porId = new Map(results.map((r) => [Number(r.id), r]));
+		return ids.map((id) => {
+			const m = porId.get(id);
+			if (!m) throw new Error('Lançamento bancário não encontrado.');
+			const debito = m.tipoMovimento === 'D' || (m.tipoMovimento == null && Number(m.valor) < 0);
+			if (!debito) throw new Error('Só débitos pagam parcelas.');
+			return { idMovimentoBancario: id, valor: Math.abs(Number(m.valor)) };
+		});
+	}
+
+	/** A bank debit pays one parcela only: refuses debits already linked to a parcela (of any contract). */
+	private async assertDebitosLivres(ids: number[]): Promise<void> {
+		if (ids.length === 0) return;
+		const { results } = await this.db
+			.prepare(
+				`SELECT pf.idMovimentoBancario, pf.numParcela, f.numeroContrato FROM parcelaFinanciamento pf JOIN Financiamento f ON f.id = pf.idFinanciamento
+				 WHERE pf.idMovimentoBancario IN (${ids.map(() => '?').join(',')}) LIMIT 1`,
+			)
+			.bind(...ids)
+			.all<{ idMovimentoBancario: number; numParcela: number; numeroContrato: string }>();
+		const usado = results[0];
+		if (usado) throw new Error(`Um dos débitos já pagou a parcela ${usado.numParcela} do contrato ${usado.numeroContrato}.`);
 	}
 
 	/** Refuses (RegistroEmUsoError → 409) parcelas in use; see assertPodeExcluir. */

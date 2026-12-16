@@ -22,7 +22,8 @@ beforeAll(async () => {
 			`INSERT INTO parcelaFinanciamento (id, idFinanciamento, valor, status, numParcela, dt_lancamento, dt_vencimento) VALUES
 			 (800, 206, 150000, 'Aberto', 1, '2026-10-30', '2026-11-10'),
 			 (801, 206, 100000, 'Vencido', 2, '2026-10-30', '2026-11-20'),
-			 (802, 206, 100, 'Liquidado', 3, '2026-10-30', '2026-11-30')`,
+			 (802, 206, 100, 'Liquidado', 3, '2026-10-30', '2026-11-30'),
+			 (803, 206, 40000, 'Aberto', 4, '2026-10-30', '2026-12-30')`,
 		)
 		.run();
 	await db
@@ -32,7 +33,9 @@ beforeAll(async () => {
 			 (16311, '2026-10-30T00:00:00.000Z', 'PIX ENVIADO GERALDO', 53, -50000, 0, 'S|2', 'D', 'financiamento', 206),
 			 (1, '2026-11-20T00:00:00.000Z', 'DEBITO A', 53, -30000, 0, 'S|3', 'D', 'padrao', NULL),
 			 (2, '2026-11-21T00:00:00.000Z', 'DEBITO B', 53, -20000.5, 0, 'S|4', 'D', 'padrao', NULL),
-			 (3, '2026-11-22T00:00:00.000Z', 'DEBITO C', 53, -95000, 0, 'S|5', 'D', 'padrao', NULL)`,
+			 (3, '2026-11-22T00:00:00.000Z', 'DEBITO C', 53, -95000, 0, 'S|5', 'D', 'padrao', NULL),
+			 (4, '2026-11-23T00:00:00.000Z', 'CREDITO', 53, 7000, 0, 'S|6', 'C', 'padrao', NULL),
+			 (5, '2026-11-24T00:00:00.000Z', 'DEBITO E', 53, -60000, 0, 'S|7', 'D', 'padrao', NULL)`,
 		)
 		.run();
 });
@@ -97,14 +100,14 @@ describe('parcela paga com vários débitos', () => {
 		const res = await pagar(801, {
 			pagamentos: [
 				{ valor: 30000, idMovimentoBancario: 1 },
-				{ valor: 60000, idMovimentoBancario: 2 },
+				{ valor: 20000.5, idMovimentoBancario: 2 },
 			],
 			dt_liquidacao: '2026-11-25',
 			quitar: true,
 		});
 		expect(res.status).toBe(200);
 		const p2 = await parcelas(2);
-		expect(p2.map((p) => p.valor)).toEqual([30000, 60000]);
+		expect(p2.map((p) => p.valor)).toEqual([20000.5, 30000]);
 		expect(p2.every((p) => p.status === 'Liquidado')).toBe(true);
 	});
 
@@ -129,10 +132,11 @@ describe('parcela paga com vários débitos', () => {
 		).toEqual({ status: 400, error: 'O mesmo débito foi escolhido duas vezes.' });
 		expect(
 			await erro(
-				await pagar(800, {
+				// parcela of 40.000: 20.000,50 fits, then 30.000 no longer fits before the last debit
+				await pagar(803, {
 					pagamentos: [
-						{ valor: 100000, idMovimentoBancario: 1 },
-						{ valor: 90000, idMovimentoBancario: 2 },
+						{ valor: 30000, idMovimentoBancario: 1 },
+						{ valor: 20000.5, idMovimentoBancario: 2 },
 						{ valor: 95000, idMovimentoBancario: 3 },
 					],
 					dt_liquidacao: '2026-11-10',
@@ -143,6 +147,54 @@ describe('parcela paga com vários débitos', () => {
 		expect(await erro(await pagar(800, { pagamentos: [], dt_liquidacao: '2026-11-10' }))).toMatchObject({ status: 400 });
 		expect(await erro(await pagar(999, { pagamentos: dois, dt_liquidacao: '2026-11-10' }))).toEqual({ status: 400, error: 'Parcela não encontrada.' });
 		expect(await parcelas()).toEqual(antes);
+	});
+
+	it('uses the value of the bank line, not the one sent by the screen (review 07/12/2026)', async () => {
+		const res = await pagar(801, {
+			pagamentos: [
+				{ valor: 1, idMovimentoBancario: 1 },
+				{ valor: 1, idMovimentoBancario: 2 },
+			],
+			dt_liquidacao: '2026-11-25',
+			quitar: false,
+		});
+		expect(res.status).toBe(200);
+		expect((await parcelas(2)).map((p) => p.valor)).toEqual([20000.5, 30000, 49999.5]);
+	});
+
+	it('a debit pays one parcela only: one already used (any contract) is refused, in both routes', async () => {
+		const ok = await pagar(800, { pagamentos: [{ valor: 0, idMovimentoBancario: 16310 }, { valor: 0, idMovimentoBancario: 16311 }], dt_liquidacao: '2026-11-10' });
+		expect(ok.status).toBe(200);
+		const antes = await parcelas();
+		const varios = await pagar(801, { pagamentos: [{ valor: 0, idMovimentoBancario: 16310 }, { valor: 0, idMovimentoBancario: 1 }], dt_liquidacao: '2026-11-25' });
+		expect(varios.status).toBe(400);
+		expect(((await varios.json()) as { error: string }).error).toBe('Um dos débitos já pagou a parcela 1 do contrato ST ROTATIVO 30 OUT 26.');
+		const parcial = await SELF.fetch(`${BASE}/api/parcelaFinanciamento/801/pagamento-parcial`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ valorPago: 100, dt_liquidacao: '2026-11-25', idMovimentoBancario: 16311 }),
+		});
+		expect(parcial.status).toBe(400);
+		expect(await parcelas()).toEqual(antes);
+	});
+
+	it('only debits pay parcelas, and the lines must exist', async () => {
+		const credito = await pagar(801, { pagamentos: [{ valor: 0, idMovimentoBancario: 4 }, { valor: 0, idMovimentoBancario: 1 }], dt_liquidacao: '2026-11-25' });
+		expect(((await credito.json()) as { error: string }).error).toBe('Só débitos pagam parcelas.');
+		const inexistente = await pagar(801, { pagamentos: [{ valor: 0, idMovimentoBancario: 999 }, { valor: 0, idMovimentoBancario: 1 }], dt_liquidacao: '2026-11-25' });
+		expect(((await inexistente.json()) as { error: string }).error).toBe('Lançamento bancário não encontrado.');
+	});
+
+	it('two requests at the same time (double click) never liquidate the parcela twice', async () => {
+		const corpo = { pagamentos: [{ valor: 0, idMovimentoBancario: 1 }, { valor: 0, idMovimentoBancario: 5 }], dt_liquidacao: '2026-11-25', quitar: false };
+		const respostas = await Promise.all([pagar(801, corpo), pagar(801, corpo)]);
+		expect(respostas.map((r) => r.status).sort()).toEqual([200, 400]);
+		// one liquidated part per debit and the rest open, exactly once
+		expect((await parcelas(2)).map((p) => [p.valor, p.status, p.idMovimentoBancario])).toEqual([
+			[30000, 'Liquidado', 1],
+			[60000, 'Liquidado', 5],
+			[10000, 'Vencido', null],
+		]);
 	});
 
 	it('the old single partial payment still works the same', async () => {

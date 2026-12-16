@@ -67,6 +67,9 @@ describe('novo visual do Fluxo de Caixa: pagos pelo banco e saldo inicial', () =
 			[5, 500, 'SANTANDER RLF'],
 		]);
 		expect(det[0].descricao).toBe('Parcela Sicredi · contrato ST-7');
+		// no account selected: empty, like the cell (review 07/12/2026)
+		params.delete('contas');
+		expect(await (await SELF.fetch(`${BASE}/api/fluxoCaixa/detalhar?${params}`)).json()).toEqual([]);
 	});
 
 	it('no saldo informed: no saldo in any month', async () => {

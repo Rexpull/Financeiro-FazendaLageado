@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faPlus, faMinus, faSearchDollar } from '@fortawesome/free-solid-svg-icons';
 import { toast } from 'react-toastify';
@@ -86,11 +86,16 @@ const MovimentoBancarioTable: React.FC = () => {
 		}
 	};
 
+	// Only the answer for the year asked last is kept (switching years quickly showed another year's saldos)
+	const anoDosSaldos = useRef<string | null>(null);
 	const carregarSaldos = async (ano: string) => {
+		anoDosSaldos.current = ano;
 		try {
 			setErroSaldos(false);
-			setSaldos(await buscarSaldosFluxo(ano));
+			const s = await buscarSaldosFluxo(ano);
+			if (anoDosSaldos.current === ano) setSaldos(s);
 		} catch (e) {
+			if (anoDosSaldos.current !== ano) return;
 			console.error('Erro ao buscar saldos do fluxo:', e);
 			setSaldos(null);
 			setErroSaldos(true);

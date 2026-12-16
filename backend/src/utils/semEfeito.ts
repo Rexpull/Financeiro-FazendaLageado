@@ -19,13 +19,16 @@ export type ParametrosSemEfeito = {
 	idPlanoEstornos?: number | null;
 };
 
+/** Plano of "Aplicação/Resgate" used before the parameter existed (the Conciliação modal treats it the same way). */
+export const PLANO_APLICACAO_LEGADO = 233;
+
+/** Same order as the Conciliação modal (ConciliarPlano, "sem efeito" tab): estornos, aplicações, internas. */
 export function grupoSemEfeito(idPlanoContas: number | null | undefined, p: ParametrosSemEfeito | null | undefined): GrupoSemEfeito {
 	const id = idPlanoContas == null ? null : Number(idPlanoContas);
-	if (id != null && p) {
-		if (p.idPlanoTransferenciaEntreContas != null && id === Number(p.idPlanoTransferenciaEntreContas)) return 'internas';
-		if (p.idPlanoAplicacaoResgateInvestimentos != null && id === Number(p.idPlanoAplicacaoResgateInvestimentos)) return 'aplicacoes';
-		if (p.idPlanoEstornos != null && id === Number(p.idPlanoEstornos)) return 'estornos';
-	}
+	if (id == null) return 'outros';
+	if (p?.idPlanoEstornos != null && id === Number(p.idPlanoEstornos)) return 'estornos';
+	if ((p?.idPlanoAplicacaoResgateInvestimentos != null && id === Number(p.idPlanoAplicacaoResgateInvestimentos)) || id === PLANO_APLICACAO_LEGADO) return 'aplicacoes';
+	if (p?.idPlanoTransferenciaEntreContas != null && id === Number(p.idPlanoTransferenciaEntreContas)) return 'internas';
 	return 'outros';
 }
 

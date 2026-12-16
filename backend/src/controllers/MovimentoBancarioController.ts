@@ -627,7 +627,8 @@ export class MovimentoBancarioController {
 			if (method === 'GET' && pathname === '/api/fluxoCaixa/saldos') {
 				const jsonHeaders = { ...corsHeaders, 'Content-Type': 'application/json' };
 				const ano = Number(url.searchParams.get('ano'));
-				if (!Number.isInteger(ano) || ano < 2000 || ano > INICIO_FLUXO_SALDO.ano + 30) {
+				// up to 6 years ahead (the filters offer 5): every year since the início is rebuilt on each request
+				if (!Number.isInteger(ano) || ano < 2000 || ano > new Date().getFullYear() + 6) {
 					return new Response(JSON.stringify({ error: 'Ano inválido.' }), { status: 400, headers: jsonHeaders });
 				}
 				const informados = await this.movBancarioRepository.fluxoSaldos().listar();
