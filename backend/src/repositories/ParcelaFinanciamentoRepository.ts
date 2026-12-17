@@ -1,5 +1,6 @@
 import { ParcelaFinanciamento } from "../models/ParcelaFinanciamento";
 import { hojeISO } from "../utils/relatorioFinanciamentos";
+import { statusParcelaAoSalvar } from "../utils/renegociacao";
 import { RegistroEmUsoError, juntarLista, plural } from "../utils/verificarUsoRegistro";
 import { dividirParcela, dividirParcelaEntreDebitos, type PagamentoDebito } from "../utils/pagamentoParcial";
 
@@ -187,7 +188,7 @@ export class ParcelaFinanciamentoRepository {
 			});
 
 			const bindValues = [
-				idMovimentoBancario, idFinanciamento, valor, status,
+				idMovimentoBancario, idFinanciamento, valor, status === undefined ? undefined : statusParcelaAoSalvar(status, dt_vencimento, hojeISO()),
 				numParcela, dt_lancamento, dt_vencimento, dt_liquidacao
 			];
 
@@ -228,7 +229,7 @@ export class ParcelaFinanciamentoRepository {
 			valor, 
 			dt_vencimento, 
 			numParcela,
-			status,
+			status === undefined ? undefined : statusParcelaAoSalvar(status, dt_vencimento, hojeISO()),
 			dt_liquidacao,
 			id
 		];

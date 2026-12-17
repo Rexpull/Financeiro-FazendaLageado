@@ -7,6 +7,7 @@ import {
 	mensagemParcelasVinculadas,
 	numerarParcelas,
 	statusNovaParcela,
+	statusParcelaAoSalvar,
 	validarRenegociacao, erroDataRenegociacao } from './renegociacao';
 import { montarRelatorioFinanciamentos } from './relatorioFinanciamentos';
 
@@ -150,5 +151,16 @@ describe('erroDataRenegociacao', () => {
 	it('novo contrato: confere também a data de assinatura do contrato novo', () => {
 		const novo = { tipo: 'NOVO_CONTRATO' as const, dataRenegociacao: '2026-10-01', novoContrato: { dataContrato: '2023-01-01' } } as never;
 		expect(erroDataRenegociacao(novo, limites)).toContain('(01/01/2023) não pode ser antes da data do contrato');
+	});
+});
+
+describe('statusParcelaAoSalvar (vídeo 16/12/2026)', () => {
+	it('an open parcela follows its due date, whatever status the screen sent; Liquidado stays', () => {
+		expect(statusParcelaAoSalvar('Vencido', '2027-11-09', '2026-12-16')).toBe('Aberto');
+		expect(statusParcelaAoSalvar('Aberto', '2026-12-15', '2026-12-16')).toBe('Vencido');
+		expect(statusParcelaAoSalvar('Vencido', '2026-12-16', '2026-12-16')).toBe('Aberto');
+		expect(statusParcelaAoSalvar('Vencido', '2027-11-09 00:00:00', '2026-12-16')).toBe('Aberto');
+		expect(statusParcelaAoSalvar('Liquidado', '2027-11-09', '2026-12-16')).toBe('Liquidado');
+		expect(statusParcelaAoSalvar('Liquidado', '2020-01-01', '2026-12-16')).toBe('Liquidado');
 	});
 });

@@ -15,6 +15,7 @@ import {
 	periodicidadeParcelas,
 	proximoIdTemporario,
 	reabrirParcela,
+	comNovoVencimento,
 	recalcularParcelasEmAberto,
 	resumoParcelas,
 	semIdTemporario,
@@ -231,5 +232,13 @@ describe('confirmation texts', () => {
 				'Atenção: a parcela 2 já está liquidada e também será apagada.',
 		);
 		expect(txt(mensagemExcluirContrato({ ...f, parcelasList: [] }, 'João'))).toBe('Excluir o contrato C-77 (João, R$ 120.000,00)?');
+	});
+});
+
+describe('comNovoVencimento (vídeo 16/12/2026)', () => {
+	it('moving the due date updates the status of an open parcela; a liquidated one keeps Liquidado', () => {
+		expect(comNovoVencimento(p({ status: 'Vencido', dt_vencimento: '2026-11-09' }), '2027-11-09', '2026-12-16')).toMatchObject({ status: 'Aberto', dt_vencimento: '2027-11-09' });
+		expect(comNovoVencimento(p({ status: 'Aberto', dt_vencimento: '2027-11-09' }), '2026-11-09', '2026-12-16')).toMatchObject({ status: 'Vencido', dt_vencimento: '2026-11-09' });
+		expect(comNovoVencimento(p({ status: 'Liquidado', dt_vencimento: '2026-11-09' }), '2027-11-09', '2026-12-16').status).toBe('Liquidado');
 	});
 });

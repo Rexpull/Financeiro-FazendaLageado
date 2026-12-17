@@ -21,6 +21,7 @@ import DialogModal from '../../../components/DialogModal';
 import { NumericFormat } from 'react-number-format';
 import { salvarParcelaFinanciamento, excluirParcelaFinanciamento } from '../../../services/parcelaFinanciamentoService';
 import {
+	comNovoVencimento,
 	descricaoParcela,
 	descricaoParcelamento,
 	mensagemEstorno,
@@ -522,7 +523,7 @@ const ModalParcelas: React.FC<Props> = ({ isOpen, onClose, financiamento, onSave
 												value={parcela.dt_vencimento}
 												onChange={(e) => {
 													const novasParcelas = parcelas.map((p) =>
-														p.id === parcela.id ? { ...p, dt_vencimento: e.target.value } : p,
+														p.id === parcela.id ? comNovoVencimento(p, e.target.value) : p,
 													);
 													setParcelas(novasParcelas);
 												}}

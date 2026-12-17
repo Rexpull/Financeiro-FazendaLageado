@@ -20,6 +20,18 @@ export function statusParcelaEmAberto(dtVencimento: string | null | undefined, h
 }
 
 /**
+ * New due date typed in the parcelas modal: an open installment gets its status again from the
+ * new date (moved to the future → Aberto, to the past → Vencido); a liquidated one keeps Liquidado.
+ */
+export function comNovoVencimento<T extends ParcelaFinanciamento>(parcela: T, dtVencimento: string, hoje: string = hojeISO()): T {
+	return {
+		...parcela,
+		dt_vencimento: dtVencimento,
+		status: parcela.status === 'Liquidado' ? 'Liquidado' : statusParcelaEmAberto(dtVencimento, hoje),
+	};
+}
+
+/**
  * "Estorno" of a liquidation: back to Vencido/Aberto, without liquidation date and WITHOUT the bank
  * movement that paid it (otherwise deleting/clearing that movement later would touch it again and
  * the installment would still look paid by it).

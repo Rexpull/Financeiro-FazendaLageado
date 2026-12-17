@@ -293,6 +293,14 @@ export function statusNovaParcela(dtVencimento: string, hoje: string): 'Aberto' 
 	return dtVencimento.slice(0, 10) < hoje.slice(0, 10) ? 'Vencido' : 'Aberto';
 }
 
+/**
+ * Status written when a parcela is saved: Liquidado stays; an open one follows its due date, so a
+ * date moved to the future never keeps an old Vencido (video 16/12/2026: due 09/11/2027 shown Vencido).
+ */
+export function statusParcelaAoSalvar(status: string | null | undefined, dtVencimento: string, hoje: string): 'Aberto' | 'Vencido' | 'Liquidado' {
+	return status === 'Liquidado' ? 'Liquidado' : statusNovaParcela(String(dtVencimento ?? ''), hoje);
+}
+
 /** Why an open parcela cannot be replaced, or null when it can. */
 export function motivoParcelaBloqueada(p: { status: string; idMovimentoBancario: number | null; nResultados: number }): string | null {
 	if (p.status === 'Liquidado') return 'liquidada';
