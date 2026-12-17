@@ -15,8 +15,9 @@ ChartJS.register(BarController, LineController, CategoryScale, LinearScale, BarE
 
 /**
  * Fluxo de Caixa in the client's drawing (30/11 and 02/12/2026): saldo inicial → operacional → investimentos →
- * financiamentos → saldo final disponível, month by month, with the three margins over revenue. Values open
- * their detail; the saldo inicial of any month can be edited.
+ * financiamentos → saldo final disponível, month by month, with the operacional and investimentos margins over revenue.
+ * Financiamentos show pagos, novos and their own saldo (pagos − novos), without margin (client's video 11/12/2026).
+ * Values open their detail; the saldo inicial of any month can be edited.
  */
 const COR = {
 	operacional: { bg: '#e3f3ee', cell: '#f5fbf9', text: '#0f5132' },
@@ -134,8 +135,7 @@ const FluxoResumoMensal: React.FC<Props> = ({
 				{margem(l.margemInvestimentos)}
 				{valor(l.pagos, () => onDetalharPagos(l.idx, `Financiamentos pagos — ${rotulo}`), 'Débitos de financiamento do mês')}
 				{valor(l.novos, () => onDetalharNovos(l.idx, `Financiamentos novos — ${rotulo}`), 'Contratos novos do mês')}
-				{valor(l.geracao, undefined, undefined, true)}
-				{margem(l.margemFinanciamentos)}
+				{valor(l.saldoFinanciamentos, undefined, undefined, true)}
 				{celulaSaldo(l, 'saldoFinal', l.saldoFinal, false)}
 			</tr>
 		);
@@ -222,10 +222,10 @@ const FluxoResumoMensal: React.FC<Props> = ({
 							<th colSpan={3} className={`${th} text-center`} style={{ backgroundColor: COR.investimentos.bg, color: COR.investimentos.text }}>
 								Investimentos
 							</th>
-							<th colSpan={4} className={`${th} text-center`} style={{ backgroundColor: COR.financiamentos.bg, color: COR.financiamentos.text }}>
+							<th colSpan={3} className={`${th} text-center`} style={{ backgroundColor: COR.financiamentos.bg, color: COR.financiamentos.text }}>
 								Financiamentos
 							</th>
-							<th rowSpan={2} className={`${th} text-right`} style={{ backgroundColor: COR.saldo.bg }} title="Saldo inicial + geração de caixa do mês">
+							<th rowSpan={2} className={`${th} text-right`} style={{ backgroundColor: COR.saldo.bg }} title="Saldo inicial + saldo após investimentos − saldo de financiamentos (pagos − novos)">
 								Saldo final
 								<br />
 								disponível
@@ -245,8 +245,7 @@ const FluxoResumoMensal: React.FC<Props> = ({
 							{[
 								['Pagos', 'O que saiu das contas para pagar financiamentos'],
 								['Novos', 'Contratos novos do mês, pelo valor previsto no vencimento'],
-								['Saldo', 'Saldo após investimentos − pagos + novos: geração (ou consumo) de caixa do mês'],
-								['Margem', 'Saldo após financiamentos ÷ receitas'],
+								['Saldo', 'Pagos − novos: positivo quando o mês pagou mais financiamento do que contratou'],
 							].map(([t, dica]) => (
 								<th key={`f${t}`} className={`${th} text-right`} style={{ backgroundColor: COR.financiamentos.bg, color: COR.financiamentos.text }} title={dica}>
 									{t}
@@ -271,11 +270,10 @@ const FluxoResumoMensal: React.FC<Props> = ({
 								total.margemInvestimentos,
 								total.pagos,
 								total.novos,
-								total.geracao,
-								total.margemFinanciamentos,
+								total.saldoFinanciamentos,
 								total.saldoFinal,
 							].map((v, i) => {
-								const ehMargem = i === 4 || i === 7 || i === 11;
+								const ehMargem = i === 4 || i === 7;
 								return (
 									<td key={i} className={`${td} bg-gray-100 border-t-2 border-t-gray-300`} style={{ color: corValor(v) }}>
 										{ehMargem ? margemTxt(v) : v == null || v === 0 ? '—' : <span title={brl(v)}>{inteiro(v)}</span>}
@@ -289,8 +287,9 @@ const FluxoResumoMensal: React.FC<Props> = ({
 			<p className="text-xs text-gray-600 -mt-3">
 				<strong>Valores em R$</strong> (sem centavos; passe o mouse para ver o valor exato).{' '}
 				{linhas.some((l) => l.foraDoControle) && `O controle começa em ${meses[linhas.find((l) => !l.foraDoControle)?.idx ?? 0]}. `}
-				Margens sobre a receita do mês. Pagos = débitos de financiamento nas contas; novos = contratos novos pelo valor previsto no vencimento. O
-				saldo inicial é só informativo: não entra nas margens. No acumulado vale o saldo inicial do primeiro mês.
+				Margens sobre a receita do mês. Pagos = débitos de financiamento nas contas; novos = contratos novos pelo valor previsto no vencimento;
+				saldo de financiamentos = pagos − novos. Saldo final = saldo inicial + saldo após investimentos − saldo de financiamentos. O saldo inicial é só
+				informativo: não entra nas margens. No acumulado vale o saldo inicial do primeiro mês.
 			</p>
 
 			{/* Saldo inicial + geração de caixa = saldo final, one month at a time */}
@@ -331,7 +330,8 @@ const FluxoResumoMensal: React.FC<Props> = ({
 								{brlCompacto(ev.geracao)}
 							</p>
 							<p className="text-xs text-gray-500 tabular-nums">
-								operacional {brl(ev.saldoOperacional)} − investimentos {brl(ev.investimentos)} − pagos {brl(ev.pagos)} + novos {brl(ev.novos)}
+								operacional {brl(ev.saldoOperacional)} − investimentos {brl(ev.investimentos)} − financiamentos {brl(ev.saldoFinanciamentos)} (pagos {brl(ev.pagos)} − novos{' '}
+								{brl(ev.novos)})
 							</p>
 						</div>
 						<span className="text-3xl text-gray-400 text-center" aria-hidden>

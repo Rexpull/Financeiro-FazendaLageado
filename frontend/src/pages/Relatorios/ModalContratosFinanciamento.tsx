@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import { brl } from '../../Utils/formatos';
-import { somaValores, vencimentosDe, type LinhaContrato } from './financiamentosRelatorio';
+import { somaValores, vencimentosDe, type LinhaContrato, type PeriodoPago } from './financiamentosRelatorio';
 import TabelaContratosFinanciamento from './TabelaContratosFinanciamento';
 import TabelaVencimentosFinanciamento from './TabelaVencimentosFinanciamento';
 
@@ -14,6 +14,8 @@ export type ConteudoModalContratos = {
 	/** Highlighted column with each line's value in this context (absent: the "A vencer" column prevails) */
 	colunaValor?: string;
 	mostrarSituacao?: boolean;
+	/** Parcelas paid in this period are highlighted (liquidados) */
+	periodoPago?: PeriodoPago;
 	/**
 	 * "Compromissos financeiros" only: the unpaid parcelas of the bar, one per row (due date, bank/creditor,
 	 * rate, guarantee). `prefixo` is the start of the due dates of the bar ('2026-12', '2026' or '').
@@ -77,6 +79,7 @@ const ModalContratosFinanciamento: React.FC<{ conteudo: ConteudoModalContratos |
 								linhas={conteudo.linhas}
 								colunaValor={conteudo.colunaValor}
 								mostrarSituacao={conteudo.mostrarSituacao}
+								periodoPago={conteudo.periodoPago}
 								vazio="Nenhum contrato."
 							/>
 						)}

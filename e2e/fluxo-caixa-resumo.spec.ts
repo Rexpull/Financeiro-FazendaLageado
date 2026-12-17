@@ -86,13 +86,14 @@ test.describe('Fluxo de Caixa: novo visual', () => {
 		await expect(nov.locator('td').nth(4)).toHaveText('40,0%');
 		await expect(nov.locator('td').nth(7)).toHaveText('24,0%');
 		await expect(nov.locator('td').nth(8)).toHaveText('1.500');
-		await expect(nov.locator('td').nth(10)).toHaveText('600');
-		await expect(nov.locator('td').nth(11)).toHaveText('12,0%');
-		await expect(nov.locator('td').nth(12)).toHaveText('1.100');
+		await expect(nov.locator('td').nth(9)).toHaveText('900');
+		await expect(nov.locator('td').nth(10)).toHaveText('600'); // saldo de financiamentos = 1.500 − 900
+		await expect(nov.locator('td').nth(11)).toHaveText('1.100'); // 500 + 1.200 − 600
 		const dez = linhaMes(page, 'Dez');
 		await expect(dez.locator('td').nth(0)).toContainText('1.100');
-		await expect(dez.locator('td').nth(11)).toHaveText('7,5%');
-		await expect(dez.locator('td').nth(12)).toHaveText('1.400');
+		await expect(dez.locator('td').nth(10)).toHaveText('500'); // 700 − 200, not the geração (300)
+		await expect(dez.locator('td').nth(11)).toHaveText('1.400'); // 1.100 + 800 − 500
+		await expect(nov.locator('td')).toHaveCount(12);
 		// months before the início do controle (Oct/2026) are not listed
 		await expect(linhaMes(page, 'Jan')).toHaveCount(0);
 		await expect(page.getByText(`O controle começa em Out/${ANO}.`)).toBeVisible();
@@ -100,8 +101,9 @@ test.describe('Fluxo de Caixa: novo visual', () => {
 		// yearly row: saldo inicial of the first month, saldo final of the last
 		const acumulado = page.getByTestId('fluxo-resumo').locator('tr', { hasText: `Acumulado ${ANO}` });
 		await expect(acumulado.locator('td').nth(0)).toHaveText('500');
-		await expect(acumulado.locator('td').nth(10)).toHaveText('900');
-		await expect(acumulado.locator('td').nth(12)).toHaveText('1.400');
+		await expect(acumulado.locator('td').nth(10)).toHaveText('1.100'); // 2.200 − 1.100
+		await expect(acumulado.locator('td').nth(11)).toHaveText('1.400');
+		await expect(acumulado.locator('td')).toHaveCount(12);
 
 		// evolution cards: last month of the year
 		const evolucao = page.getByTestId('evolucao');
@@ -110,6 +112,17 @@ test.describe('Fluxo de Caixa: novo visual', () => {
 		await page.getByRole('button', { name: 'Mês anterior' }).click();
 		await expect(evolucao).toContainText('R$ 500,00');
 		await expect(page.getByText(`Transportado para Dez/${ANO} como saldo inicial.`)).toBeVisible();
+	});
+
+	test('vídeo 11/12/2026: financiamentos só com pagos, novos e saldo (sem margem)', async ({ page }) => {
+		await instalar(page);
+		await page.goto('/relatorios/fluxo-de-caixa');
+		const tabela = page.getByTestId('fluxo-resumo');
+		await expect(tabela.locator('thead th', { hasText: 'Financiamentos' })).toHaveAttribute('colspan', '3');
+		await expect(tabela.locator('thead th[title^="Pagos − novos"]')).toHaveText('Saldo');
+		// only the operacional and investimentos margins remain
+		await expect(tabela.locator('thead th', { hasText: /^Margem$/ })).toHaveCount(2);
+		await expect(page.getByTestId('evolucao')).toContainText('financiamentos R$ 500,00 (pagos R$ 700,00 − novos R$ 200,00)');
 	});
 
 	test('valores abrem o detalhe: receitas por centro, pagos pelo banco e novos com data e conta', async ({ page }) => {
@@ -147,8 +160,8 @@ test.describe('Fluxo de Caixa: novo visual', () => {
 		await campo.fill('-250,50');
 		await page.getByRole('button', { name: 'Salvar' }).click();
 		await expect.poll(() => puts.at(-1)).toEqual({ mes: `${ANO}-12`, valor: -250.5 });
-		await expect(linhaMes(page, 'Dez').locator('td').nth(12)).toHaveText('50');
-		await expect(linhaMes(page, 'Dez').locator('td').nth(12).locator('span[title]')).toHaveAttribute('title', /R\$\s49,50/);
+		await expect(linhaMes(page, 'Dez').locator('td').nth(11)).toHaveText('50');
+		await expect(linhaMes(page, 'Dez').locator('td').nth(11).locator('span[title]')).toHaveAttribute('title', /R\$\s49,50/);
 
 		// back to the left edge of the table (the checks above scrolled it to the saldo final column)
 		await page.getByTestId('fluxo-resumo').evaluate((el) => (el.scrollLeft = 0));
@@ -157,7 +170,7 @@ test.describe('Fluxo de Caixa: novo visual', () => {
 		await page.getByRole('button', { name: `Editar o saldo inicial de Dez/${ANO}` }).click();
 		await page.getByRole('button', { name: 'Usar o saldo do mês anterior' }).click();
 		await expect.poll(() => puts.at(-1)).toEqual({ mes: `${ANO}-12`, valor: null });
-		await expect(linhaMes(page, 'Dez').locator('td').nth(12)).toHaveText('1.400');
+		await expect(linhaMes(page, 'Dez').locator('td').nth(11)).toHaveText('1.400');
 	});
 
 	test('com só algumas contas, o saldo (global) não aparece e o aviso explica', async ({ page }) => {

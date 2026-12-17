@@ -19,6 +19,10 @@ import {
 	somaValores,
 	situacaoLiquidado,
 	textoParcelas,
+	pagaNoPeriodo,
+	pagamentoDaParcela,
+	periodoDoMes,
+	textoPagasNoPeriodo,
 } from './financiamentosRelatorio';
 import { montarRelatorioFinanciamentos, type ContratoRow, type ParcelaRow } from '../../../../backend/src/utils/relatorioFinanciamentos';
 
@@ -296,5 +300,43 @@ describe('lista por vencimento × barras de "Compromissos financeiros" (mesma co
 		expect(porAno.map((a) => a.ano)).toEqual([2025, 2026, 2027, 2028]);
 		for (const a of porAno) expect(soma(a.contratos, String(a.ano))).toBe(a.valor);
 		expect(soma(somarPorContrato(porAno.map((a) => a.contratos)), '')).toBe(somaValores(porAno));
+	});
+});
+
+describe('parcelas pagas no período (vídeo 11/12/2026)', () => {
+	// the client's case: parcela 1 due 28/10 paid 06/11; parcela 2 due 28/11 still unpaid
+	const c = contrato({
+		idFinanciamento: 97,
+		parcelas: [
+			{ idParcela: 1, numParcela: 1, valor: 5000, dt_vencimento: '2026-10-28', status: 'Liquidado', dt_liquidacao: '2026-11-06' },
+			{ idParcela: 2, numParcela: 2, valor: 5000, dt_vencimento: '2026-11-28', status: 'Vencido' },
+		],
+	});
+	const nov = periodoDoMes(2026, 11);
+
+	it('periodoDoMes: [primeiro dia, primeiro dia do mês seguinte), dezembro vira o ano', () => {
+		expect(nov).toEqual({ inicio: '2026-11-01', fim: '2026-12-01' });
+		expect(periodoDoMes(2026, 12)).toEqual({ inicio: '2026-12-01', fim: '2027-01-01' });
+	});
+
+	it('conta a data do pagamento, não o vencimento; sem data registrada vale o vencimento (regra do servidor)', () => {
+		expect(c.parcelas.map((p) => pagaNoPeriodo(p, nov))).toEqual([true, false]);
+		expect(pagaNoPeriodo(c.parcelas[0], periodoDoMes(2026, 10))).toBe(false);
+		expect(pagamentoDaParcela({ status: 'Liquidado', dt_vencimento: '2026-11-10' })).toBe('2026-11-10');
+		expect(pagamentoDaParcela({ status: 'Aberto', dt_vencimento: '2026-11-10', dt_liquidacao: '2026-11-10' })).toBeNull();
+		expect(pagaNoPeriodo({ status: 'Liquidado', dt_vencimento: '2026-10-01', dt_liquidacao: '2026-12-01' }, nov)).toBe(false); // fim exclusive
+	});
+
+	it('diz qual parcela trouxe o contrato para a lista', () => {
+		expect(textoPagasNoPeriodo(c, nov)).toBe('parcela 1 paga em 06/11/2026');
+		expect(textoPagasNoPeriodo(c, periodoDoMes(2026, 10))).toBe('');
+		const pagas = (n: number) => Array.from({ length: n }, (_, i) => ({ idParcela: i + 1, numParcela: i + 1, valor: 1, dt_vencimento: `2026-11-0${i + 1}`, status: 'Liquidado' }));
+		expect(textoPagasNoPeriodo(contrato({ idFinanciamento: 5, parcelas: pagas(3) }), nov)).toBe('parcelas 1, 2 e 3 pagas no período');
+		expect(textoPagasNoPeriodo(contrato({ idFinanciamento: 6, parcelas: pagas(5) }), nov)).toBe('5 parcelas pagas no período');
+	});
+
+	it('o Excel dos liquidados traz a coluna das parcelas pagas no período', () => {
+		const p = planilhasExcel(dados, new Set(['liquidados']), new Set(), [['Período', '2026']]);
+		expect(Object.keys(p[1].linhas[0])).toContain('Parcelas pagas no período');
 	});
 });

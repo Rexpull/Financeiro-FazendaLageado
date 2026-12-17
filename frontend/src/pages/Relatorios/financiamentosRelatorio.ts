@@ -85,6 +85,39 @@ export const situacaoLiquidado = (l: Pick<LinhaContrato, 'contrato' | 'quitado' 
 	return l.quitado ? `Quitado em ${formatarDataISO(l.contrato.dataQuitacao)}` : 'Amortizado';
 };
 
+/** [inicio, fim) of the period whose payments are highlighted (AAAA-MM-DD, fim exclusive). */
+export type PeriodoPago = { inicio: string; fim: string };
+
+type ParcelaDoContrato = ContratoRelatorioFinanciamentos['parcelas'][number];
+
+/** Date the parcela was paid (same rule as the server's liquidacaoEfetiva: no date registered → its due date). */
+export const pagamentoDaParcela = (p: Pick<ParcelaDoContrato, 'status' | 'dt_liquidacao' | 'dt_vencimento'>): string | null =>
+	p.status === 'Liquidado' ? (p.dt_liquidacao || p.dt_vencimento || '').slice(0, 10) || null : null;
+
+export const pagaNoPeriodo = (p: Pick<ParcelaDoContrato, 'status' | 'dt_liquidacao' | 'dt_vencimento'>, periodo: PeriodoPago): boolean => {
+	const pago = pagamentoDaParcela(p);
+	return !!pago && pago >= periodo.inicio && pago < periodo.fim;
+};
+
+/**
+ * Which parcelas put the contract in "Liquidados no período" (client's video 11/12/2026: a contract paid in the month
+ * looked unpaid because its next parcela is overdue). E.g. "parcela 1 paga em 06/11/2026".
+ */
+export function textoPagasNoPeriodo(c: Pick<ContratoRelatorioFinanciamentos, 'parcelas'>, periodo: PeriodoPago): string {
+	const pagas = c.parcelas.filter((p) => pagaNoPeriodo(p, periodo));
+	if (!pagas.length) return '';
+	if (pagas.length === 1) return `parcela ${pagas[0].numParcela} paga em ${formatarDataISO(pagamentoDaParcela(pagas[0]) ?? '')}`;
+	const nums = pagas.map((p) => p.numParcela);
+	const lista = nums.length > 4 ? `${nums.length} parcelas` : `parcelas ${nums.slice(0, -1).join(', ')} e ${nums[nums.length - 1]}`;
+	return `${lista} pagas no período`;
+}
+
+/** [inicio, fim) of one month of a chart bar. */
+export function periodoDoMes(ano: number, mes: number): PeriodoPago {
+	const mm = (m: number) => String(m).padStart(2, '0');
+	return { inicio: `${ano}-${mm(mes)}-01`, fim: mes === 12 ? `${ano + 1}-01-01` : `${ano}-${mm(mes + 1)}-01` };
+}
+
 export type PlanilhaExcel = { nome: string; linhas: Array<Record<string, string | number>> };
 
 const colunasContrato = (l: LinhaContrato) => ({
@@ -127,6 +160,7 @@ export function planilhasExcel(
 			linhas: contratosDe(dados.liquidados.contratos).map((l) => ({
 				...colunasContrato(l),
 				'Pago no período': l.valor,
+				'Parcelas pagas no período': textoPagasNoPeriodo(l.contrato, dados.periodo),
 				Situação: situacaoLiquidado(l),
 			})),
 		});

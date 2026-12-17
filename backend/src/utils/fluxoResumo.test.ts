@@ -26,14 +26,15 @@ describe('novo visual do Fluxo de Caixa (02/12/2026)', () => {
 			margemInvestimentos: 0.24,
 			pagos: 1500, // what left the bank, not the parcelas liquidated (999)
 			novos: 900,
+			saldoFinanciamentos: 600, // pagos − novos
 			geracao: 600,
-			margemFinanciamentos: 0.12,
 		});
-		expect(resumoMesFluxo(DEZ)).toMatchObject({ saldoOperacional: 1200, margemOperacional: 0.3, saldoAposInvestimentos: 800, margemInvestimentos: 0.2, geracao: 300, margemFinanciamentos: 0.075 });
+		expect(resumoMesFluxo(NOV)).not.toHaveProperty('margemFinanciamentos');
+		expect(resumoMesFluxo(DEZ)).toMatchObject({ saldoOperacional: 1200, margemOperacional: 0.3, saldoAposInvestimentos: 800, margemInvestimentos: 0.2, saldoFinanciamentos: 500, geracao: 300 });
 	});
 
 	it('empty month (or before the início): zeros and no margin', () => {
-		expect(resumoMesFluxo({})).toMatchObject({ receitas: 0, geracao: 0, margemOperacional: null, margemFinanciamentos: null });
+		expect(resumoMesFluxo({})).toMatchObject({ receitas: 0, saldoFinanciamentos: 0, geracao: 0, margemOperacional: null });
 	});
 
 	it('cents: rateio values with many decimals add up exactly', () => {
@@ -41,9 +42,18 @@ describe('novo visual do Fluxo de Caixa (02/12/2026)', () => {
 		expect(r.saldoOperacional).toBe(0);
 	});
 
+	it("video 11/12/2026: financing saldo is pagos − novos on its own (Oct: 1.651.888 − 720.143), the saldo final still takes it", () => {
+		const out = resumoMesFluxo({ receitas: { 1: 4_000_000 }, despesas: { '1000': { filhos: { 2: 3_000_000 } } }, financiamentos: { pagosBanco: 1_651_888, contratados: { a: { valor: 720_143 } } } });
+		expect(out.saldoFinanciamentos).toBe(931_745);
+		expect(out.geracao).toBe(1_000_000 - 931_745);
+		// contracted more than paid: negative saldo, the cash goes up
+		const credito = resumoMesFluxo({ financiamentos: { pagosBanco: 100, contratados: { a: { valor: 400 } } } });
+		expect(credito).toMatchObject({ saldoFinanciamentos: -300, geracao: 300 });
+	});
+
 	it('yearly sum recomputes the margins over the summed revenue', () => {
 		const total = somarResumos([resumoMesFluxo(NOV), resumoMesFluxo(DEZ)]);
-		expect(total).toMatchObject({ receitas: 9000, custeio: 5800, investimentos: 1200, pagos: 2200, novos: 1100, geracao: 900, margemFinanciamentos: 0.1 });
+		expect(total).toMatchObject({ receitas: 9000, custeio: 5800, investimentos: 1200, pagos: 2200, novos: 1100, saldoFinanciamentos: 1100, geracao: 900 });
 	});
 
 	it("saldos follow the client's rule: Dez starts with Nov's saldo final (500 + 600 = 1.100 → 1.400)", () => {

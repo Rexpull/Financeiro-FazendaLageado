@@ -2,7 +2,10 @@
  * New view of the Fluxo de Caixa (client's drawing, 30/11 and 02/12/2026): month by month,
  *   saldo inicial → OPERACIONAL (receitas − custeio) → INVESTIMENTOS → FINANCIAMENTOS → saldo final disponível.
  * Rules given by the client:
- * - the three margins are over the month's revenue: operacional, após investimentos and após financiamentos;
+ * - the margins are over the month's revenue: operacional and após investimentos (the financing block has no margin,
+ *   client's video 11/12/2026);
+ * - saldo de financiamentos = pagos − novos, on its own (positive = paid more than contracted, i.e. needed less money
+ *   from third parties); the saldo final still takes the whole line: saldo após investimentos − (pagos − novos);
  * - financiamentos pagos = what actually left the bank (debits classified as financiamento); novos = the new
  *   contracts at the value expected at maturity (their parcelas, "Créditos novos");
  * - saldo inicial of a month = saldo final of the previous one; it can be informed (edited) for any month and is
@@ -38,9 +41,10 @@ export type ResumoMesFluxo = {
 	margemInvestimentos: number | null;
 	pagos: number;
 	novos: number;
-	/** saldo após financiamentos = geração (or consumo) de caixa do mês */
+	/** pagos − novos: positive when the month paid more financing than it contracted */
+	saldoFinanciamentos: number;
+	/** saldo após investimentos − saldo de financiamentos = geração (or consumo) de caixa do mês */
 	geracao: number;
-	margemFinanciamentos: number | null;
 };
 
 const c = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) : 0);
@@ -62,7 +66,8 @@ export function resumoMesFluxo(m: MesFluxoResumo | Record<string, never>): Resum
 function montar(receitas: number, custeio: number, investimentos: number, pagos: number, novos: number): ResumoMesFluxo {
 	const saldoOperacional = receitas - custeio;
 	const saldoAposInvestimentos = saldoOperacional - investimentos;
-	const geracao = saldoAposInvestimentos - pagos + novos;
+	const saldoFinanciamentos = pagos - novos;
+	const geracao = saldoAposInvestimentos - saldoFinanciamentos;
 	return {
 		receitas: receitas / 100,
 		custeio: custeio / 100,
@@ -73,8 +78,8 @@ function montar(receitas: number, custeio: number, investimentos: number, pagos:
 		margemInvestimentos: margem(saldoAposInvestimentos, receitas),
 		pagos: pagos / 100,
 		novos: novos / 100,
+		saldoFinanciamentos: saldoFinanciamentos / 100,
 		geracao: geracao / 100,
-		margemFinanciamentos: margem(geracao, receitas),
 	};
 }
 

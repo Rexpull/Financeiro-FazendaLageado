@@ -5,6 +5,9 @@ import { brl } from '../../Utils/formatos';
 import { formatarDataISO } from '../../Utils/dataSemFuso';
 import {
 	ordenarLinhas,
+	pagaNoPeriodo,
+	textoPagasNoPeriodo,
+	type PeriodoPago,
 	rotuloModalidade,
 	separarSemParcelas,
 	situacaoLiquidado,
@@ -32,8 +35,9 @@ const td = 'px-2 sm:px-3 py-2.5 text-[13px] sm:text-sm text-gray-700 align-top';
 const num = 'text-right tabular-nums whitespace-nowrap';
 const quebra = '[overflow-wrap:anywhere]';
 
-const ParcelasContrato: React.FC<{ linha: LinhaContrato }> = ({ linha }) => {
+const ParcelasContrato: React.FC<{ linha: LinhaContrato; periodoPago?: PeriodoPago }> = ({ linha, periodoPago }) => {
 	const { contrato: c } = linha;
+	const pagasNoPeriodo = periodoPago ? c.parcelas.filter((p) => pagaNoPeriodo(p, periodoPago)).length : 0;
 	return (
 		<div>
 			<p className="text-xs text-gray-600 mb-2">
@@ -41,6 +45,12 @@ const ParcelasContrato: React.FC<{ linha: LinhaContrato }> = ({ linha }) => {
 				{c.numeroGarantia ? ` · garantia ${textoGarantia(c.numeroGarantia)}` : ''}
 				{c.taxaJurosAnual != null ? ` · juros ${String(c.taxaJurosAnual).replace('.', ',')}% a.a.` : ''}
 			</p>
+			{periodoPago && pagasNoPeriodo > 0 && (
+				<p className="text-xs text-green-800 mb-2">
+					Em verde: {pagasNoPeriodo === 1 ? 'a parcela paga' : 'as parcelas pagas'} de {formatarDataISO(periodoPago.inicio)} a{' '}
+					{formatarDataISO(ultimoDia(periodoPago.fim))}, que {pagasNoPeriodo === 1 ? 'traz' : 'trazem'} o contrato para esta lista.
+				</p>
+			)}
 			{!c.parcelas.length ? (
 				<p className="text-sm text-gray-500">Contrato sem parcelas cadastradas.</p>
 			) : (
@@ -55,22 +65,33 @@ const ParcelasContrato: React.FC<{ linha: LinhaContrato }> = ({ linha }) => {
 						</tr>
 					</thead>
 					<tbody>
-						{c.parcelas.map((p) => (
-							<tr key={p.idParcela} className="border-t border-gray-200">
-								<td className="px-2 py-1.5">{p.numParcela}</td>
-								<td className="px-2 py-1.5 whitespace-nowrap">{formatarDataISO(p.dt_vencimento)}</td>
-								<td className="px-2 py-1.5 whitespace-nowrap hidden sm:table-cell">{formatarDataISO(p.dt_liquidacao, '—')}</td>
-								<td className="px-2 py-1.5">
-									<span className={`px-2 py-0.5 rounded text-xs font-semibold ${BADGE_PARCELA[p.status] ?? 'bg-yellow-100 text-yellow-800'}`}>{p.status}</span>
-								</td>
-								<td className={`px-2 py-1.5 font-medium ${num}`}>{brl(p.valor)}</td>
-							</tr>
-						))}
+						{c.parcelas.map((p) => {
+							const noPeriodo = !!periodoPago && pagaNoPeriodo(p, periodoPago);
+							return (
+								<tr key={p.idParcela} className={`border-t border-gray-200 ${noPeriodo ? 'bg-green-50 font-semibold' : ''}`} data-paga-no-periodo={noPeriodo || undefined}>
+									<td className="px-2 py-1.5">{p.numParcela}</td>
+									<td className="px-2 py-1.5 whitespace-nowrap">{formatarDataISO(p.dt_vencimento)}</td>
+									<td className="px-2 py-1.5 whitespace-nowrap hidden sm:table-cell">{formatarDataISO(p.dt_liquidacao, '—')}</td>
+									<td className="px-2 py-1.5">
+										<span className={`px-2 py-0.5 rounded text-xs font-semibold ${BADGE_PARCELA[p.status] ?? 'bg-yellow-100 text-yellow-800'}`}>{p.status}</span>
+										{noPeriodo && <span className="ml-1.5 text-xs font-semibold text-green-800">paga no período</span>}
+									</td>
+									<td className={`px-2 py-1.5 font-medium ${num}`}>{brl(p.valor)}</td>
+								</tr>
+							);
+						})}
 					</tbody>
 				</table>
 			)}
 		</div>
 	);
+};
+
+/** Last day of a [inicio, fim) period (fim exclusive). */
+const ultimoDia = (fim: string) => {
+	const d = new Date(`${fim}T12:00:00Z`);
+	d.setUTCDate(d.getUTCDate() - 1);
+	return d.toISOString().slice(0, 10);
 };
 
 /** Header cell that sorts the table (click again to invert). */
@@ -153,7 +174,9 @@ const TabelaContratosFinanciamento: React.FC<{
 	vazio: React.ReactNode;
 	/** Sticky header offset in px (height of whatever is stuck above it) */
 	topoCabecalho?: number;
-}> = ({ linhas, colunaValor, mostrarSituacao = false, vazio, topoCabecalho = 0 }) => {
+	/** Liquidados: highlight the parcelas paid in this period and say which ones under the value */
+	periodoPago?: PeriodoPago;
+}> = ({ linhas, colunaValor, mostrarSituacao = false, vazio, topoCabecalho = 0, periodoPago }) => {
 	const [abertos, setAbertos] = useState<Set<number>>(new Set());
 	const [ordem, setOrdem] = useState<Ordem>({ coluna: colunaValor ? 'valor' : 'vencer', desc: true });
 
@@ -252,6 +275,11 @@ const TabelaContratosFinanciamento: React.FC<{
 											{brl(l.valor)}
 											{mostrarSituacao && (
 												<span className={`block text-xs font-medium ${l.renegociado ? 'text-purple-700' : l.quitado ? 'text-green-700' : 'text-gray-500'}`}>{situacaoLiquidado(l)}</span>
+												)}
+											{periodoPago && (
+												<span className="block text-xs font-normal text-green-800 whitespace-normal" data-testid="pagas-no-periodo">
+													{textoPagasNoPeriodo(c, periodoPago)}
+												</span>
 											)}
 										</td>
 									)}
@@ -265,7 +293,7 @@ const TabelaContratosFinanciamento: React.FC<{
 								{aberto && (
 									<tr>
 										<td colSpan={colunas} className="px-3 sm:px-8 py-3 bg-gray-50">
-											<ParcelasContrato linha={l} />
+											<ParcelasContrato linha={l} periodoPago={periodoPago} />
 										</td>
 									</tr>
 								)}

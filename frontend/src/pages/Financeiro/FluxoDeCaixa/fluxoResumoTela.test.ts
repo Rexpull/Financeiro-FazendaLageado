@@ -24,7 +24,7 @@ describe('linhas do novo Fluxo de Caixa', () => {
 
 	it('yearly row: sums, margins over the year revenue, saldo inicial of the first month and saldo final of the last', () => {
 		const { total } = montarResumoFluxo(MESES, 2026, SALDOS, new Date(2026, 11, 7));
-		expect(total).toMatchObject({ receitas: 9000, pagos: 2200, novos: 1100, geracao: 900, margemFinanciamentos: 0.1, saldoInicial: 500, saldoFinal: 1400, ultimoMes: 11 });
+		expect(total).toMatchObject({ receitas: 9000, pagos: 2200, novos: 1100, saldoFinanciamentos: 1100, geracao: 900, saldoInicial: 500, saldoFinal: 1400, ultimoMes: 11 });
 	});
 
 	it('without saldos (some accounts only): values stay, saldos are empty', () => {

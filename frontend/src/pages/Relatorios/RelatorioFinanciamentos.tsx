@@ -24,6 +24,8 @@ import {
 	intervaloRelatorio,
 	lerPreferencias,
 	linhasDe,
+	periodoDoMes,
+	type PeriodoPago,
 	planilhasExcel,
 	preferenciasPadrao,
 	proximosMeses,
@@ -318,8 +320,8 @@ const RelatorioFinanciamentos: React.FC = () => {
 		const liquidados = somarPorContrato(nxl.map((m) => m.liquidados.contratos));
 		const abrirNovos = (refs: ValorContratoFinanciamento[], quando: string) =>
 			abrir({ titulo: `Contratos novos — ${quando}`, dica: 'Soma de todas as parcelas dos contratos assinados (dívida assumida, com juros).', colunaValor: 'Novos (parcelas)', refs });
-		const abrirLiquidados = (refs: ValorContratoFinanciamento[], quando: string) =>
-			abrir({ titulo: `Parcelas pagas — ${quando}`, dica: 'Parcelas pagas no período.', colunaValor: 'Pago no período', mostrarSituacao: false, refs });
+		const abrirLiquidados = (refs: ValorContratoFinanciamento[], quando: string, periodoPago: PeriodoPago = d.periodo) =>
+			abrir({ titulo: `Parcelas pagas — ${quando}`, dica: 'Parcelas pagas no período.', colunaValor: 'Pago no período', mostrarSituacao: false, periodoPago, refs });
 		return (
 			<section className={`${cartao} p-3 sm:p-4 mb-4`} aria-label="Gráfico de contratos novos x liquidados">
 				<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mb-1">
@@ -342,7 +344,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 						if (!m) return;
 						const quando = `${MESES_CURTOS[m.mes - 1]}/${m.ano}`;
 						if (serie === 0) abrirNovos(m.novos.contratos, quando);
-						else abrirLiquidados(m.liquidados.contratos, quando);
+						else abrirLiquidados(m.liquidados.contratos, quando, periodoDoMes(m.ano, m.mes));
 					}}
 				/>
 			</section>
@@ -503,7 +505,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 							l.renegociados ? ` · ${plural(l.renegociados, 'renegociado', 'renegociados')}` : ''
 						}`}
 						onClick={() =>
-							abrir({ titulo: `Liquidados em ${intervalo.rotulo}`, dica: 'Contratos com parcelas pagas no período.', colunaValor: 'Pago no período', mostrarSituacao: true, refs: l.contratos })
+							abrir({ titulo: `Liquidados em ${intervalo.rotulo}`, dica: 'Contratos com parcelas pagas no período.', colunaValor: 'Pago no período', mostrarSituacao: true, periodoPago: d.periodo, refs: l.contratos })
 						}
 						dica="Quitado: última parcela paga no período. Amortizado: pagou parcelas e ainda tem a vencer. Renegociado: o que faltava pagar foi para outro contrato."
 					/>
@@ -513,7 +515,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 						detalhe="soma das parcelas pagas"
 						destaque
 						onClick={() =>
-							abrir({ titulo: `Pago em ${intervalo.rotulo}`, dica: 'Parcelas pagas no período, por contrato.', colunaValor: 'Pago no período', mostrarSituacao: true, refs: l.contratos })
+							abrir({ titulo: `Pago em ${intervalo.rotulo}`, dica: 'Parcelas pagas no período, por contrato.', colunaValor: 'Pago no período', mostrarSituacao: true, periodoPago: d.periodo, refs: l.contratos })
 						}
 					/>
 					<Kpi
@@ -537,6 +539,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 						linhas={linhasDe(d.contratos, l.contratos)}
 						colunaValor="Pago no período"
 						mostrarSituacao
+						periodoPago={d.periodo}
 						vazio={vazio(`Nenhuma parcela paga em ${intervalo.rotulo}.`)}
 						topoCabecalho={alturaBarra}
 					/>,
