@@ -2038,17 +2038,18 @@ export class MovimentoBancarioRepository {
 	/**
 	 * Fluxo (centros) detail for the month across all lenders:
 	 * - pagos: parcelas liquidated in the month (same rule as "Quitados")
-	 * - contratados: contracts with dataContrato in the month and all their parcelas ("Créditos novos")
+	 * - contratados: contracts with dataContrato in the month, renegotiations left out, with their parcelas for
+ *   reference ("Créditos novos": the cell counts the valor do contrato, utils/financiamentoNovo)
 	 */
 	async getDetalhesFinanciamentoMes(mes: number, ano: number, subtipo: 'pagos' | 'contratados'): Promise<FinanciamentoDetalhadoDTO[]> {
 		const pad = (n: number) => String(n).padStart(2, '0');
 		const inicio = `${ano}-${pad(mes + 1)}-01`;
 		const fim = mes === 11 ? `${ano + 1}-01-01` : `${ano}-${pad(mes + 2)}-01`;
 		const contratados = subtipo === 'contratados';
-		// "Créditos novos": contracts born from a renegotiation are not new credit (same rule as the cell / Dashboard)
+		// "Créditos novos": renegotiations are not new credit, by origin or modalidade (utils/financiamentoNovo, like the cell)
 		const renegociacoes = contratados ? await new RenegociacaoRepository(this.db).listarParaSaldo() : [];
 		const filtro = contratados
-			? `f.dataContrato >= ? AND f.dataContrato < ? AND f.idFinanciamentoOrigem IS NULL`
+			? `f.dataContrato >= ? AND f.dataContrato < ? AND f.idFinanciamentoOrigem IS NULL AND COALESCE(f.modalidade, '') <> 'RENEGOCIACAO'`
 			: `pf.status = 'Liquidado' AND COALESCE(pf.dt_liquidacao, pf.dt_vencimento) >= ? AND COALESCE(pf.dt_liquidacao, pf.dt_vencimento) < ?`;
 
 		const { results } = await this.db

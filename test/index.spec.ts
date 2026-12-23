@@ -315,7 +315,7 @@ describe('dashboard saldo devedor', () => {
 		expect(out).toMatchObject({ saldoInicial: 750, quitados: 300, creditosNovos: 3000, saldoFinal: 3450 });
 	});
 
-	it('Fluxo (centros): créditos novos sum ALL parcelas of the new contract, even future years', async () => {
+	it('Fluxo (centros): créditos novos count the valor do contrato in its month, even with parcelas only in future years (19/12/2026)', async () => {
 		await db
 			.prepare(
 				`INSERT INTO Financiamento (id, idBanco, idPessoa, responsavel, dataContrato, valor, numeroContrato) VALUES
@@ -336,7 +336,7 @@ describe('dashboard saldo devedor', () => {
 		expect(res.status).toBe(200);
 		const { dadosMensais } = (await res.json()) as { dadosMensais: Array<{ financiamentos: { contratados: Record<string, { valor: number }> } }> };
 		const outubro = Object.values(dadosMensais[9].financiamentos.contratados).reduce((a, c) => a + c.valor, 0);
-		expect(outubro).toBe(6000); // no lender registered and parcelas only in 2027/2028
+		expect(outubro).toBe(5000); // valor do contrato (not the 6.000 of parcelas); no lender, parcelas only in 2027/2028
 	});
 
 	it('Fluxo detail "todos": quitados of the month and créditos novos with all their parcelas', async () => {

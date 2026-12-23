@@ -63,7 +63,7 @@ async function instalar(page: Page, contas = [{ id: 24, responsavel: 'BB GFS', b
 			const sub = url.searchParams.get('subtipo');
 			if (sub === 'pagosBanco') return json([{ id: 4, data: `${ANO}-11-10T00:00:00.000Z`, descricao: 'Parcela Sicredi · contrato ST-7', valor: 1500, conta: 'BB GFS' }]);
 			if (sub === 'contratados')
-				return json([{ id: 7, numeroContrato: 'ST-7', valorTotal: 900, credor: 'BB', tomador: 'RLF', dataContrato: `${ANO}-11-05`, contas: ['SANTANDER RLF'], parcelas: [{ id: 70, numParcela: 1, valor: 900, dt_vencimento: `${ANO + 1}-01-10`, status: 'Aberto' }] }]);
+				return json([{ id: 7, numeroContrato: 'ST-7', valorTotal: 900, credor: 'BB', tomador: 'RLF', dataContrato: `${ANO}-11-05`, contas: ['SANTANDER RLF'], parcelas: [{ id: 70, numParcela: 1, valor: 1035, dt_vencimento: `${ANO + 1}-01-10`, status: 'Aberto' }] }]);
 			return json([{ id: 1, data: `${ANO}-11-02T00:00:00.000Z`, descricao: 'Venda de leite', valor: 4000, conta: 'BB GFS' }]);
 		}
 		return json([]);
@@ -150,6 +150,12 @@ test.describe('Fluxo de Caixa: novo visual', () => {
 		const contrato = modal.locator('tr', { hasText: 'ST-7' });
 		await expect(contrato).toContainText(`05/11/${ANO}`);
 		await expect(contrato).toContainText('SANTANDER RLF');
+		// 19/12/2026: novos count the valor do contrato (900, what came into the bank), not the parcelas (1.035 with juros)
+		await expect(modal.locator('th', { hasText: 'No mês' })).toHaveCount(0);
+		await expect(modal.locator('th', { hasText: 'Parcelas' })).toBeVisible();
+		await expect(contrato.locator('td').last()).toHaveText('900,00');
+		await expect(contrato).toContainText('1.035,00');
+		await expect(modal).toContainText('Total do mês: R$ 900,00');
 	});
 
 	test('o saldo inicial de qualquer mês pode ser editado (inclusive negativo) e voltar ao do mês anterior', async ({ page }) => {

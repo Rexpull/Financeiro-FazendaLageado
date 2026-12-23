@@ -5,6 +5,7 @@ import { faTimes, faChevronDown, faChevronRight } from '@fortawesome/free-solid-
 import { FinanciamentoDetalhadoDTO } from '../../../../../backend/src/models/FinanciamentoDetalhadoDTO';
 import { formatarMoeda } from '../../../Utils/formataMoeda';
 import { formatarData } from '../../../Utils/formatarData';
+import { valorNovoNoFluxo } from '../../../../../backend/src/utils/financiamentoNovo';
 
 Modal.setAppElement('#root');
 
@@ -38,9 +39,11 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 		return 'bg-yellow-100 text-yellow-800';
 	};
 
-	// Value of each contract that counts in this month (its parcelas listed here); the rows add up to the footer
+	const somaParcelas = (fin: FinanciamentoDetalhadoDTO) => fin.parcelas.reduce((pAcc, p) => pAcc + p.valor, 0);
+	// Value of each contract that counts in this month; the rows add up to the footer.
+	// Créditos novos: the valor do contrato (principal, what came into the bank), not the parcelas (18-19/12/2026)
 	const valorNoMes = (fin: FinanciamentoDetalhadoDTO) =>
-		fin.parcelas.length > 0 ? fin.parcelas.reduce((pAcc, p) => pAcc + p.valor, 0) : fin.valorTotal;
+		contratosNovos ? valorNovoNoFluxo({ valor: fin.valorTotal }, fin.parcelas) : fin.parcelas.length > 0 ? somaParcelas(fin) : fin.valorTotal;
 	const totalGeral = financiamentos.reduce((acc, fin) => acc + valorNoMes(fin), 0);
 	const colunas = (temTomador ? 6 : 5) + (contratosNovos ? 2 : 0);
 
@@ -72,10 +75,23 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 							)}
 							<th className="text-left px-3 py-2">Banco / credor</th>
 							{temTomador && <th className="text-left px-3 py-2">Tomador</th>}
-							<th className="text-right px-3 py-2">Valor do contrato</th>
-							<th className="text-right px-3 py-2" title="Soma das parcelas deste contrato que entram no mês">
-								No mês
-							</th>
+							{contratosNovos ? (
+								<>
+									<th className="text-right px-3 py-2" title="Principal + juros: não entra no caixa">
+										Parcelas
+									</th>
+									<th className="text-right px-3 py-2" title="Valor que entrou na conta: é o que conta no fluxo de caixa">
+										Valor do contrato
+									</th>
+								</>
+							) : (
+								<>
+									<th className="text-right px-3 py-2">Valor do contrato</th>
+									<th className="text-right px-3 py-2" title="Soma das parcelas deste contrato que entram no mês">
+										No mês
+									</th>
+								</>
+							)}
 						</tr>
 					</thead>
 					<tbody>
@@ -94,7 +110,9 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 									)}
 									<td className="px-3 py-2">{fin.credor}</td>
 									{temTomador && <td className="px-3 py-2">{fin.tomador || '—'}</td>}
-									<td className="px-3 py-2 text-right text-gray-600 tabular-nums">{formatarMoeda(fin.valorTotal)}</td>
+									<td className="px-3 py-2 text-right text-gray-600 tabular-nums">
+										{formatarMoeda(contratosNovos ? somaParcelas(fin) : fin.valorTotal)}
+									</td>
 									<td className="px-3 py-2 text-right font-bold text-primary tabular-nums">{formatarMoeda(valorNoMes(fin))}</td>
 								</tr>
 								{expandido[fin.id] && (

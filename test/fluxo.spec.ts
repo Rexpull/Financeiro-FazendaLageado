@@ -2,6 +2,7 @@
 // financing detail (GET /api/fluxoCaixa/detalhar?planoId=todos), against an isolated local D1 seeded with the
 // production schema snapshot (test/fixtures/schema.sql).
 import { env, SELF } from 'cloudflare:test';
+import { valorNovoNoFluxo } from '../backend/src/utils/financiamentoNovo';
 import { describe, it, expect, beforeAll } from 'vitest';
 import { SignJWT } from 'jose';
 import schemaSql from './fixtures/schema.sql?raw';
@@ -18,7 +19,7 @@ type Mes = {
 	financiamentos: { pagos: Record<string, ValorCredor>; contratados: Record<string, ValorCredor> };
 };
 type Fluxo = { dadosMensais: Mes[]; parcelasVincendasAnuais: Record<string, number> };
-type Detalhe = Array<{ numeroContrato: string; credor: string; tomador?: string; parcelas: Array<{ valor: number }> }>;
+type Detalhe = Array<{ numeroContrato: string; credor: string; tomador?: string; valorTotal: number; parcelas: Array<{ valor: number }> }>;
 
 // When a JWT_SECRET reaches the pool (e.g. a local .dev.vars), call the API as a real signed-in user.
 let authHeader: Record<string, string> = {};
@@ -118,8 +119,9 @@ describe('Fluxo de Caixa (centros)', () => {
 		const direto = await postFluxo('/api/fluxoCaixa', '2025');
 		expect(anterior).toEqual(direto);
 
-		// Créditos novos = all parcelas of the contract signed in Mar/2025 (even 2026/2027 ones), no lender registered
-		expect(anterior.dadosMensais[2].financiamentos.contratados).toEqual({ f_2: { valor: 5000.5, descricao: 'JPT' } });
+		// Créditos novos = the valor do contrato signed in Mar/2025 (what came into the bank), not its parcelas
+		// (5.000,50 with juros); no lender registered (client, 19/12/2026)
+		expect(anterior.dadosMensais[2].financiamentos.contratados).toEqual({ f_2: { valor: 5000, descricao: 'JPT' } });
 		expect(anterior.dadosMensais[9].receitas).toEqual({ 60: 2000 });
 		expect(anterior.dadosMensais[9].despesas['1000'].filhos).toEqual({ 42: 700 });
 		expect(anterior.dadosMensais[9].despesas['2000'].filhos).toEqual({ 50: 300 });
@@ -134,10 +136,40 @@ describe('Fluxo de Caixa (centros)', () => {
 		expect(det.map((f) => f.numeroContrato).sort()).toEqual(['A', 'C']);
 	});
 
-	it('Créditos novos cell equals the detail', async () => {
+	it('Créditos novos cell equals the detail (valor do contrato)', async () => {
 		const { dadosMensais } = await postFluxo('/api/fluxoCaixa', '2025');
 		const det = await detalhe('contratados', 2, 2025);
-		expect(somaDetalhe(det)).toBe(somaCredores(dadosMensais[2].financiamentos.contratados));
+		expect(det.reduce((a, f) => a + valorNovoNoFluxo({ valor: f.valorTotal }, f.parcelas), 0)).toBe(somaCredores(dadosMensais[2].financiamentos.contratados));
+	});
+
+	it('Créditos novos (18-19/12/2026): renegotiation by modalidade is left out; valor do contrato, parcelas only when there is none', async () => {
+		await db
+			.prepare(
+				`INSERT INTO Financiamento (id, idBanco, idPessoa, responsavel, dataContrato, valor, numeroContrato, modalidade) VALUES
+				 (10, NULL, NULL, 'RLF', '2025-05-05', 659649.21, 'BB 930600044', 'RENEGOCIACAO'),
+				 (11, NULL, NULL, 'RLF', '2025-05-20', 0, 'SEM VALOR', 'CUSTEIO'),
+				 (12, NULL, NULL, 'JPT', '2025-05-25', 7000, 'COM JUROS', 'CUSTEIO')`,
+			)
+			.run();
+		await db
+			.prepare(
+				`INSERT INTO parcelaFinanciamento (idFinanciamento, valor, status, numParcela, dt_vencimento) VALUES
+				 (10, 458000, 'Aberto', 1, '2027-11-09'), (10, 419000, 'Aberto', 2, '2028-11-09'),
+				 (11, 400, 'Aberto', 1, '2026-05-20'), (11, 400.5, 'Aberto', 2, '2027-05-20'),
+				 (12, 3850, 'Aberto', 1, '2026-05-25'), (12, 3850, 'Aberto', 2, '2027-05-25')`,
+			)
+			.run();
+		const { dadosMensais } = await postFluxo('/api/fluxoCaixa', '2025');
+		expect(dadosMensais[4].financiamentos.contratados).toEqual({
+			f_11: { valor: 800.5, descricao: 'RLF' },
+			f_12: { valor: 7000, descricao: 'JPT' },
+		});
+		const det = await detalhe('contratados', 4, 2025);
+		expect(det.map((f) => f.numeroContrato).sort()).toEqual(['COM JUROS', 'SEM VALOR']);
+		expect(det.reduce((a, f) => a + valorNovoNoFluxo({ valor: f.valorTotal }, f.parcelas), 0)).toBe(7800.5);
+		// the renegotiation still exists for saldo devedor and the report: only the cash flow ignores it
+		const [{ n }] = (await db.prepare(`SELECT COUNT(*) AS n FROM parcelaFinanciamento WHERE idFinanciamento = 10`).all<{ n: number }>()).results;
+		expect(n).toBe(2);
 	});
 
 	it('Créditos novos detail shows the contract date and the accounts where its credits came in (02/12/2026)', async () => {
