@@ -15,7 +15,7 @@ import type { ParcelaFinanciamento } from '../models/ParcelaFinanciamento';
 import { excluirMovimentoReceitasDespesasFluxo, type PlanosFinanciamentoParametros } from './isMovimentoFinanciamento';
 import { calcularSaldoFinalFluxo } from './fluxoSaldoFinal';
 import { liquidacaoEfetiva } from './saldoDevedor';
-import { contaComoNovoNoFluxo, valorNovoNoFluxo } from './financiamentoNovo';
+import { contaComoNovoNoFluxo, ehChequeEspecial, valorNovoNoFluxo } from './financiamentoNovo';
 
 export type TipoAgrupamentoFluxo = 'planos' | 'centros';
 
@@ -39,6 +39,10 @@ export type FinanciamentoFluxo = Pick<Financiamento, 'id' | 'idPessoa' | 'idBanc
 	idFinanciamentoOrigem?: number | null;
 	valor?: number | string | null;
 	modalidade?: Financiamento['modalidade'];
+	/** Renegotiation: valor do crédito novo liberado em conta (the only part that is new credit) */
+	valorLiberado?: number | string | null;
+	/** Rotativo: account of the limit (cheque especial), see utils/financiamentoNovo */
+	idContaCorrente?: number | null;
 	parcelasList?: Array<Pick<ParcelaFinanciamento, 'valor' | 'status' | 'dt_vencimento' | 'dt_liquidacao'> & { id?: number; numParcela?: number }>;
 };
 
@@ -213,8 +217,20 @@ export function montarFluxoCaixaAno(e: EntradaFluxoCaixaAno): FluxoCaixaAno {
 		// Cash side of financing, from the bank lines of the selected accounts (in cents, like the rest)
 		const pagosBanco = Array<number>(12).fill(0);
 		const creditosBanco = Array<number>(12).fill(0);
+		// Cheque especial: the lines linked to it are the use/cover of the limit; it is paid by its parcela, in its account
+		const chequeEspecial = new Set<number>();
+		for (const f of e.financiamentos) {
+			if (!ehChequeEspecial(f)) continue;
+			chequeEspecial.add(Number(f.id));
+			if (!contas.includes(Number(f.idContaCorrente))) continue;
+			for (const p of f.parcelasList ?? []) {
+				const mes = mesNoAno(liquidacaoEfetiva(p), ano);
+				if (mes !== null) pagosBanco[mes] += Math.round(Math.abs(Number(p.valor) || 0) * 100);
+			}
+		}
 		for (const mov of e.movimentos) {
 			if (mov.modalidadeMovimento !== 'financiamento' || !contas.includes(mov.idContaCorrente)) continue;
+			if (mov.idFinanciamento != null && chequeEspecial.has(Number(mov.idFinanciamento))) continue;
 			if (typeof mov.dtMovimento !== 'string' || !mov.dtMovimento.startsWith(ano)) continue;
 			const mes = mesNoAno(mov.dtMovimento, ano);
 			if (mes === null) continue;

@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Modal from 'react-modal';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { faTimes, faChevronDown, faChevronRight } from '@fortawesome/free-solid-svg-icons';
 import { FinanciamentoDetalhadoDTO } from '../../../../../backend/src/models/FinanciamentoDetalhadoDTO';
 import { formatarMoeda } from '../../../Utils/formataMoeda';
 import { formatarData } from '../../../Utils/formatarData';
-import { valorNovoNoFluxo } from '../../../../../backend/src/utils/financiamentoNovo';
+import { abasDeConta, contaDoNovo, novoDeRenegociacao, somarNovos, valorDoNovo } from './detalheNovosRegras';
 
 Modal.setAppElement('#root');
 
@@ -42,10 +42,17 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 	const somaParcelas = (fin: FinanciamentoDetalhadoDTO) => fin.parcelas.reduce((pAcc, p) => pAcc + p.valor, 0);
 	// Value of each contract that counts in this month; the rows add up to the footer.
 	// Créditos novos: the valor do contrato (principal, what came into the bank), not the parcelas (18-19/12/2026)
+	// Renegotiation: only its valor liberado em conta (23/12/2026)
 	const valorNoMes = (fin: FinanciamentoDetalhadoDTO) =>
-		contratosNovos ? valorNovoNoFluxo({ valor: fin.valorTotal }, fin.parcelas) : fin.parcelas.length > 0 ? somaParcelas(fin) : fin.valorTotal;
-	const totalGeral = financiamentos.reduce((acc, fin) => acc + valorNoMes(fin), 0);
+		contratosNovos ? valorDoNovo(fin) : fin.parcelas.length > 0 ? somaParcelas(fin) : fin.valorTotal;
+	const totalGeral = contratosNovos ? somarNovos(financiamentos) : financiamentos.reduce((acc, fin) => acc + valorNoMes(fin), 0);
 	const colunas = (temTomador ? 6 : 5) + (contratosNovos ? 2 : 0);
+	// Créditos novos: one tab per account, like the "Pagos" detail (client, 23/12/2026)
+	const abas = useMemo(() => (contratosNovos ? abasDeConta(financiamentos) : []), [contratosNovos, financiamentos]);
+	const [aba, setAba] = useState('');
+	useEffect(() => setAba(abas[0] ?? ''), [abas]);
+	const visiveis = contratosNovos && aba ? financiamentos.filter((f) => contaDoNovo(f) === aba) : financiamentos;
+	const totalAba = somarNovos(visiveis);
 
 	return (
 		<Modal
@@ -61,6 +68,22 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 					<FontAwesomeIcon icon={faTimes} size="lg" />
 				</button>
 			</div>
+			{abas.length > 0 && (
+				<div className="flex flex-wrap border-b px-4 bg-white" role="tablist" aria-label="Contas">
+					{abas.map((c) => (
+						<button
+							key={c}
+							type="button"
+							role="tab"
+							aria-selected={aba === c}
+							onClick={() => setAba(c)}
+							className={`px-4 py-2 text-sm font-semibold ${aba === c ? 'text-orange-600 border-b-2 border-orange-600' : 'text-gray-500'}`}
+						>
+							{c}
+						</button>
+					))}
+				</div>
+			)}
 			<div className="p-6" style={{ maxHeight: '70vh', overflowY: 'auto' }}>
 				<table className="w-full min-w-[800px]">
 					<thead className="bg-gray-100 text-gray-700">
@@ -95,13 +118,18 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 						</tr>
 					</thead>
 					<tbody>
-						{financiamentos.map((fin) => (
+						{visiveis.map((fin) => (
 							<React.Fragment key={fin.id}>
 								<tr className="border-b cursor-pointer hover:bg-gray-50" onClick={() => toggleExpandir(fin.id)}>
 									<td className="px-3 py-2 text-center">
 										<FontAwesomeIcon icon={expandido[fin.id] ? faChevronDown : faChevronRight} />
 									</td>
-									<td className="px-3 py-2 font-semibold text-primary">{fin.numeroContrato}</td>
+									<td className="px-3 py-2 font-semibold text-primary">
+										{fin.numeroContrato}
+										{contratosNovos && novoDeRenegociacao(fin) && (
+											<span className="block text-xs font-normal text-purple-700">renegociação: só o crédito liberado em conta</span>
+										)}
+									</td>
 									{contratosNovos && <td className="px-3 py-2 whitespace-nowrap">{formatarDataBR(fin.dataContrato)}</td>}
 									{contratosNovos && (
 										<td className="px-3 py-2" title={fin.contas?.length ? undefined : 'Nenhum crédito ligado a este contrato na conciliação'}>
@@ -153,6 +181,9 @@ const ModalDetalhamentoFinanciamento: React.FC<Props> = ({ isOpen, onClose, fina
 				</table>
 			</div>
 			<div className="flex justify-end items-center px-6 py-4 border-t gap-3 mt-auto bg-gray-50 rounded-b-lg">
+				{abas.length > 1 && (
+					<div className="mr-auto text-sm font-semibold text-gray-700 tabular-nums">Total da conta: R$ {formatarMoeda(totalAba)}</div>
+				)}
 				<div className="text-right text-lg font-bold text-primary">Total do mês: R$ {formatarMoeda(totalGeral)}</div>
 				<button onClick={onClose} className="bg-gray-300 text-gray-700 font-bold px-5 py-2 rounded hover:bg-red-400 hover:text-white transition">
 					Fechar

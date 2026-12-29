@@ -4,6 +4,7 @@ import { faChevronDown, faChevronRight, faSort, faSortDown, faSortUp, faTriangle
 import { brl } from '../../Utils/formatos';
 import { formatarDataISO } from '../../Utils/dataSemFuso';
 import {
+	marcasRenegociacao,
 	ordenarLinhas,
 	pagaNoPeriodo,
 	textoPagasNoPeriodo,
@@ -176,7 +177,9 @@ const TabelaContratosFinanciamento: React.FC<{
 	topoCabecalho?: number;
 	/** Liquidados: highlight the parcelas paid in this period and say which ones under the value */
 	periodoPago?: PeriodoPago;
-}> = ({ linhas, colunaValor, mostrarSituacao = false, vazio, topoCabecalho = 0, periodoPago }) => {
+	/** Opens another contract (renegotiation links: previous / new contract) */
+	onVerContrato?: (idFinanciamento: number) => void;
+}> = ({ linhas, colunaValor, mostrarSituacao = false, vazio, topoCabecalho = 0, periodoPago, onVerContrato }) => {
 	const [abertos, setAbertos] = useState<Set<number>>(new Set());
 	const [ordem, setOrdem] = useState<Ordem>({ coluna: colunaValor ? 'valor' : 'vencer', desc: true });
 
@@ -268,6 +271,23 @@ const TabelaContratosFinanciamento: React.FC<{
 												<span className="block text-xs text-gray-500">{c.credor}</span>
 											</span>
 										</button>
+										{marcasRenegociacao(c).map((m) => (
+											<span key={m.texto} className="block pl-4 text-xs font-medium text-purple-700" data-testid="marca-renegociacao">
+												{m.texto}
+												{m.idAlvo && onVerContrato && (
+													<button
+														type="button"
+														className="ml-1 font-normal text-blue-700 underline hover:text-blue-900 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+														onClick={(e) => {
+															e.stopPropagation();
+															onVerContrato(m.idAlvo!);
+														}}
+													>
+														({m.link})
+													</button>
+												)}
+											</span>
+										))}
 									</td>
 									<td className={`${td} ${quebra}`}>{c.tomador || '—'}</td>
 									{colunaValor && (

@@ -323,14 +323,17 @@ describe('renegociação de contratos', () => {
 		expect(lista.find((f) => f.id === idNovo)).toMatchObject({ idFinanciamentoOrigem: 2, numeroContratoOrigem: 'SIC-200', renegociadoEm: null });
 	});
 
-	it('relatório: o contrato renegociado aparece como "Renegociado", nunca como quitado', async () => {
+	it('relatório: o contrato renegociado aparece como "Liquidado por renegociação", nunca como quitado (23/12/2026)', async () => {
 		expect((await call('POST', '/api/financiamento/2/renegociar', NOVO_CONTRATO)).status).toBe(200);
 		// contract 5 has no paid parcela: after renegotiating it has no parcelas at all
 		const r5 = await call('POST', '/api/financiamento/5/renegociar', {
 			...NOVO_CONTRATO,
-			novoContrato: { ...NOVO_CONTRATO.novoContrato, numeroContrato: 'SIC-500-R' },
+			novoContrato: { ...NOVO_CONTRATO.novoContrato, numeroContrato: 'SIC-500-R', valorLiberado: 1234.5 },
 		});
 		expect(r5.status).toBe(200);
+		// the renegotiation screen saves the valor do crédito novo liberado em conta on the new contract
+		const novo = await db.prepare(`SELECT valorLiberado FROM Financiamento WHERE id = ?`).bind(r5.body.idFinanciamentoNovo).first<{ valorLiberado: number }>();
+		expect(novo?.valorLiberado).toBe(1234.5);
 
 		const { status, body: r } = await call('GET', '/api/relatorio/financiamentos?ano=2026');
 		expect(status).toBe(200);
@@ -342,7 +345,11 @@ describe('renegociação de contratos', () => {
 		// contract 2 paid a parcela in 2026: listed in "Liquidados", as renegotiated (not quitado)
 		const liq2 = (r.liquidados.contratos as Array<Record<string, unknown>>).find((c) => c.idFinanciamento === 2);
 		expect(liq2).toEqual({ idFinanciamento: 2, valor: 50000, quitado: false, renegociado: true });
-		expect(r.liquidados.renegociados).toBe(1);
+		// contract 5 was renegotiated in the period without paying a parcela: listed too (client, 23/12/2026)
+		const liq5 = (r.liquidados.contratos as Array<Record<string, unknown>>).find((c) => c.idFinanciamento === 5);
+		expect(liq5).toEqual({ idFinanciamento: 5, valor: 0, quitado: false, renegociado: true });
+		expect(porId.get(5)).toMatchObject({ idFinanciamentoNovo: r5.body.idFinanciamentoNovo, numeroContratoNovo: 'SIC-500-R' });
+		expect(r.liquidados.renegociados).toBe(2);
 		expect(r.liquidados.quitados + r.liquidados.amortizados + r.liquidados.renegociados).toBe(r.liquidados.quantidade);
 
 		// active contracts: the new ones, never the closed ones
@@ -350,9 +357,11 @@ describe('renegociação de contratos', () => {
 		expect(ativos).not.toContain(2);
 		expect(ativos).not.toContain(5);
 		expect(ativos).toContain(r5.body.idFinanciamentoNovo);
-		// a contract born from a renegotiation is not "contratado no período" (not new credit, like the Dashboard)
+		// a contract born from a renegotiation is listed in "contratados", marked, with the previous contract (23/12/2026)
 		const contratados = (r.contratados.contratos as Array<{ idFinanciamento: number }>).map((c) => c.idFinanciamento);
-		expect(contratados).not.toContain(r5.body.idFinanciamentoNovo);
+		expect(contratados).toContain(r5.body.idFinanciamentoNovo);
+		expect(porId.get(r5.body.idFinanciamentoNovo)).toMatchObject({ deRenegociacao: true, idFinanciamentoOrigem: 5 });
+		// but it is not new debt in the chart (like the Dashboard)
 		const outubro = (r.graficos.novosXLiquidados as Array<{ ano: number; mes: number; novos: { valor: number } }>).find(
 			(m) => m.ano === 2026 && m.mes === 10,
 		);

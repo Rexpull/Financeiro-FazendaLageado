@@ -231,9 +231,16 @@ describe('confirmação e envio', () => {
 				nomeModalidadeParticular: null,
 				numeroGarantia: null,
 				observacao: 'obs',
+				valorLiberado: null,
 			},
 			parcelas: [{ numParcela: 3, dt_vencimento: '2027-01-10', valor: 100 }],
 		});
+	});
+
+	it('novo contrato leva o crédito novo liberado em conta só quando informado (23/12/2026)', () => {
+		const com = montarPayload('NOVO_CONTRATO', linhas, { aditivo, novo: { ...novo, valorLiberado: 25000.5 } });
+		expect(com.novoContrato?.valorLiberado).toBe(25000.5);
+		expect(montarPayload('NOVO_CONTRATO', linhas, { aditivo, novo: { ...novo, valorLiberado: 0 } }).novoContrato?.valorLiberado).toBeNull();
 	});
 });
 

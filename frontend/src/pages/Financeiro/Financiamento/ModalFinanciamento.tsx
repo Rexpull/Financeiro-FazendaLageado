@@ -27,6 +27,7 @@ import {
 } from './parcelaRegras';
 import { ErroSalvamentoParcial, prepararNovoCredor, salvarContratoComParcelas, type EstadoSalvamento } from './salvarContrato';
 import { salvarPessoa } from '../../../services/pessoaService';
+import { listarContas, type ContaCorrente } from '../../../services/contaCorrenteService';
 import { Pessoa } from '../../../../../backend/src/models/Pessoa';
 import DialogModal from '../../../components/DialogModal';
 import { CampoMatriculas, CampoTomador } from './CamposTomadorGarantia';
@@ -52,10 +53,11 @@ const INTERVALO_MESES: Record<TipoParcelamento, number> = { mensal: 1, trimestra
 const TIPO_DA_PERIODICIDADE = { Mensal: 'mensal', Trimestral: 'trimestral', Semestral: 'semestral', Anual: 'anual' } as const;
 
 type FormFinanciamento = Partial<
-	Omit<Financiamento, 'valor' | 'taxaJurosAnual' | 'totalJuros'> & {
+	Omit<Financiamento, 'valor' | 'taxaJurosAnual' | 'totalJuros' | 'valorLiberado'> & {
 		valor?: string;
 		taxaJurosAnual?: string;
 		totalJuros?: string;
+		valorLiberado?: string;
 	}
 >;
 
@@ -73,6 +75,7 @@ const CAMPOS_TEXTO = [
 	'idPessoa',
 	'modalidade',
 	'nomeModalidadeParticular',
+	'idContaCorrente',
 	'numeroGarantia',
 	'observacao',
 ] as const;
@@ -83,6 +86,7 @@ const assinatura = (f: FormFinanciamento) =>
 		campos: CAMPOS_TEXTO.map((c) => (f[c] === '' || f[c] == null ? null : f[c])),
 		valor: lerValor(f.valor),
 		totalJuros: lerValor(f.totalJuros),
+		liberado: lerValor(f.valorLiberado),
 		taxa: String(f.taxaJurosAnual ?? '').trim(),
 		parcelas: (f.parcelasList ?? []).map((p) => [p.id, p.numParcela, Number(p.valor) || 0, p.dt_vencimento]),
 	});
@@ -108,6 +112,14 @@ const ModalFinanciamento: React.FC<Props> = ({ onClose, onSave, isOpen, bancos, 
 	// Saved installments as loaded: removing a liquidated/linked one (fewer installments) is refused
 	const originalParcelasRef = useRef<ParcelaFinanciamento[]>([]);
 	const snapshotRef = useRef('');
+	// accounts for "Conta do cheque especial" (rotativo), loaded once when the form opens
+	const [contas, setContas] = useState<ContaCorrente[]>([]);
+	useEffect(() => {
+		if (!isOpen || contas.length) return;
+		listarContas()
+			.then((lista) => setContas([...lista].sort((a, b) => String(a.responsavel ?? '').localeCompare(String(b.responsavel ?? ''), 'pt-BR'))))
+			.catch(() => undefined);
+	}, [isOpen, contas.length]);
 	const parcelasEditadasRef = useRef(false);
 
 	useEffect(() => {
@@ -132,6 +144,7 @@ const ModalFinanciamento: React.FC<Props> = ({ onClose, onSave, isOpen, bancos, 
 				valor: financiamentoData.valor != null ? String(financiamentoData.valor).replace('.', ',') : '0,00',
 				taxaJurosAnual: taxaPctStr,
 				totalJuros: totalJurosStr,
+				valorLiberado: financiamentoData.valorLiberado ? String(financiamentoData.valorLiberado).replace('.', ',') : '',
 				parcelasList: parcelasIniciais,
 			};
 		} else {
@@ -369,6 +382,9 @@ const ModalFinanciamento: React.FC<Props> = ({ onClose, onSave, isOpen, bancos, 
 			valor: lerValor(form.valor),
 			taxaJurosAnual: parsePct(form.taxaJurosAnual),
 			totalJuros: parseMoney(form.totalJuros),
+			// the server keeps it only on a renegotiation / a rotativo (utils/financiamentoNovo.camposDoFluxo)
+			valorLiberado: lerValor(form.valorLiberado) > 0 ? lerValor(form.valorLiberado) : null,
+			idContaCorrente: form.idContaCorrente ? Number(form.idContaCorrente) : null,
 			dataVencimentoPrimeiraParcela: vencimentos[0] ?? null,
 			dataVencimentoUltimaParcela: vencimentos[vencimentos.length - 1] ?? null,
 		} as Financiamento;
@@ -646,6 +662,52 @@ const ModalFinanciamento: React.FC<Props> = ({ onClose, onSave, isOpen, bancos, 
 							</select>
 							{errors.modalidade && <p className="text-red-500 text-xs">{errors.modalidade}</p>}
 						</div>
+
+						{(form.modalidade === 'RENEGOCIACAO' || form.idFinanciamentoOrigem != null) && (
+							<div>
+								<label htmlFor="fin-valor-liberado" className="text-sm sm:text-base">
+									Valor do crédito novo liberado em conta (R$)
+								</label>
+								<CurrencyInput
+									id="fin-valor-liberado"
+									className={inputClass}
+									value={form.valorLiberado ?? ''}
+									placeholder="R$ 0,00"
+									decimalsLimit={2}
+									prefix="R$ "
+									decimalSeparator=","
+									groupSeparator="."
+									onValueChange={(value) => handleInputChange('valorLiberado', value ?? '')}
+								/>
+								<p className="text-xs text-gray-500 mt-1">
+									Só o que a renegociação colocou de dinheiro novo na conta. É o único valor dela que entra como financiamento novo no Fluxo de Caixa; em branco, não entra.
+								</p>
+							</div>
+						)}
+
+						{form.modalidade === 'ROTATIVO' && (
+							<div>
+								<label htmlFor="fin-conta-rotativo" className="text-sm sm:text-base">
+									Conta do cheque especial
+								</label>
+								<select
+									id="fin-conta-rotativo"
+									className={inputClass}
+									value={form.idContaCorrente ?? ''}
+									onChange={(e) => handleInputChange('idContaCorrente', e.target.value ? Number(e.target.value) : null)}
+								>
+									<option value="">Não é cheque especial</option>
+									{contas.map((c) => (
+										<option key={c.id} value={c.id}>
+											{c.responsavel || `Conta ${c.numConta ?? c.id}`}
+										</option>
+									))}
+								</select>
+								<p className="text-xs text-gray-500 mt-1">
+									Para o limite de uma conta: no Fluxo, o pagamento entra na data de liquidação da parcela, nesta conta, e os lançamentos vinculados ao contrato contam como uso do limite, não como pagamento.
+								</p>
+							</div>
+						)}
 
 						{form.modalidade === 'PARTICULAR' && (
 							<div>

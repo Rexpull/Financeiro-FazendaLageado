@@ -8,9 +8,10 @@
  *
  * Visões (o cliente escolhe quais quer ver; todas respeitam os filtros de contrato — tomador, banco, ...):
  * - ativos: posição de hoje (situação das parcelas), independe do período.
- * - contratados: contratos ATIVOS com data do contrato dentro do período (sem os nascidos de renegociação:
- *   não são crédito novo, mesma regra do Dashboard).
- * - liquidados: contratos com parcelas liquidadas dentro do período (amortizados ou quitados).
+ * - contratados: contratos ATIVOS com data do contrato dentro do período, inclusive os de renegociação
+ *   (marcados como "Contrato de renegociação", com o contrato anterior; cliente, 23/12/2026).
+ * - liquidados: contratos com parcelas liquidadas dentro do período (amortizados ou quitados) e os encerrados por
+ *   renegociação no período ("Liquidado por renegociação", com o contrato novo; cliente, 23/12/2026).
  *   Valor = parcelas liquidadas no período; quitado = todas liquidadas e a última liquidação no período.
  * - porTomador: contratos ativos agrupados pelo tomador (Financiamento.responsavel).
  * - emAtraso: contratos com parcela vencida antes de hoje e não liquidada (valor = parcelas atrasadas).
@@ -55,6 +56,8 @@ export type ContratoRow = {
 	renegociadoEm?: string | null;
 	/** Contract this one came from (renegotiation as "novo contrato"): not new credit */
 	idFinanciamentoOrigem?: number | null;
+	numeroContratoOrigem?: string | null;
+	idFinanciamentoNovo?: number | null;
 	numeroContratoNovo?: string | null;
 };
 
@@ -119,6 +122,12 @@ export type ContratoRelatorio = {
 	/** Encerrado por renegociação em outro contrato (sem parcelas a vencer): não é "Quitado" */
 	renegociadoEm?: string;
 	numeroContratoNovo?: string;
+	idFinanciamentoNovo?: number;
+	/** Contrato de renegociação (tela de renegociação ou modalidade RENEGOCIACAO) */
+	deRenegociacao?: boolean;
+	/** Contrato anterior, quando nasceu na tela de renegociação */
+	idFinanciamentoOrigem?: number;
+	numeroContratoOrigem?: string;
 	parcelas: ParcelaRelatorio[];
 };
 
@@ -359,6 +368,11 @@ export function montarRelatorioFinanciamentos(
 			dataQuitacao: !ativo && !renegociado ? ultimaLiquidacao : undefined,
 			renegociadoEm: renegociado ? dia(c.renegociadoEm) : undefined,
 			numeroContratoNovo: renegociado ? c.numeroContratoNovo || undefined : undefined,
+			idFinanciamentoNovo: renegociado && c.idFinanciamentoNovo ? Number(c.idFinanciamentoNovo) : undefined,
+			...(c.idFinanciamentoOrigem != null || c.modalidade === 'RENEGOCIACAO' ? { deRenegociacao: true } : {}),
+			...(c.idFinanciamentoOrigem != null
+				? { idFinanciamentoOrigem: Number(c.idFinanciamentoOrigem), numeroContratoOrigem: c.numeroContratoOrigem || undefined }
+				: {}),
 			parcelas: ps.map((p) => ({
 				idParcela: p.id,
 				numParcela: p.numParcela,
@@ -391,7 +405,7 @@ export function montarRelatorioFinanciamentos(
 	const ativos = bloco(ativosLista.map((c) => ({ idFinanciamento: c.idFinanciamento, valor: c.valorVincendo })));
 	const contratados = bloco(
 		ativosLista
-			.filter((c) => noPeriodo(c.dataContrato) && !deRenegociacao.has(c.idFinanciamento))
+			.filter((c) => noPeriodo(c.dataContrato))
 			.map((c) => ({ idFinanciamento: c.idFinanciamento, valor: c.valorVincendo })),
 	);
 
@@ -404,8 +418,9 @@ export function montarRelatorioFinanciamentos(
 	const liquidadosLista: ValorContrato[] = [];
 	for (const c of contratos) {
 		const pagasNoPeriodo = c.parcelas.filter((p) => noPeriodo(liquidacaoEfetiva(p)));
-		if (!pagasNoPeriodo.length) continue;
 		const renegociado = !c.ativo && !!c.renegociadoEm;
+		// encerrado por renegociação no período: entra mesmo sem parcela paga (o saldo foi para o contrato novo)
+		if (!pagasNoPeriodo.length && !(renegociado && noPeriodo(c.renegociadoEm))) continue;
 		liquidadosLista.push({
 			idFinanciamento: c.idFinanciamento,
 			valor: reais(pagasNoPeriodo.reduce((s, p) => s + centavos(p.valor), 0)),

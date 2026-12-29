@@ -243,8 +243,8 @@ const FluxoResumoMensal: React.FC<Props> = ({
 								</th>
 							))}
 							{[
-								['Pagos', 'O que saiu das contas para pagar financiamentos'],
-								['Novos', 'Contratos novos do mês pelo valor do contrato (o que entrou na conta); renegociações não entram'],
+								['Pagos', 'O que saiu das contas para pagar financiamentos; cheque especial na data em que foi liquidado'],
+								['Novos', 'Contratos novos do mês pelo valor do contrato (o que entrou na conta); renegociação só pelo crédito novo liberado em conta'],
 								['Saldo', 'Pagos − novos: positivo quando o mês pagou mais financiamento do que contratou'],
 							].map(([t, dica]) => (
 								<th key={`f${t}`} className={`${th} text-right`} style={{ backgroundColor: COR.financiamentos.bg, color: COR.financiamentos.text }} title={dica}>
@@ -287,7 +287,7 @@ const FluxoResumoMensal: React.FC<Props> = ({
 			<p className="text-xs text-gray-600 -mt-3">
 				<strong>Valores em R$</strong> (sem centavos; passe o mouse para ver o valor exato).{' '}
 				{linhas.some((l) => l.foraDoControle) && `O controle começa em ${meses[linhas.find((l) => !l.foraDoControle)?.idx ?? 0]}. `}
-				Margens sobre a receita do mês. Pagos = débitos de financiamento nas contas; novos = contratos novos pelo valor do contrato, sem as renegociações;
+				Margens sobre a receita do mês. Pagos = débitos de financiamento nas contas; novos = contratos novos pelo valor do contrato (renegociação só pelo crédito liberado em conta);
 				saldo de financiamentos = pagos − novos. Saldo final = saldo inicial + saldo após investimentos − saldo de financiamentos. O saldo inicial é só
 				informativo: não entra nas margens. No acumulado vale o saldo inicial do primeiro mês.
 			</p>

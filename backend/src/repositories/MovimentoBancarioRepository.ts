@@ -2,7 +2,8 @@ import { MovimentoBancario } from '../models/MovimentoBancario';
 import { ResultadoRepository } from './ResultadoRepository';
 import { MovimentoDetalhado } from '../models/MovimentoDetalhado';
 import { FinanciamentoDetalhadoDTO } from '../models/FinanciamentoDetalhadoDTO';
-import { RenegociacaoRepository } from './RenegociacaoRepository';
+import { RenegociacaoRepository, garantirSchemaRenegociacao } from './RenegociacaoRepository';
+import { garantirColunasFluxoFinanciamento } from './colunasFinanciamento';
 import { parcelasComRenegociacoes } from '../utils/saldoDevedor';
 import { ParcelaFinanciamentoRepository } from './ParcelaFinanciamentoRepository';
 import { MovimentoCentroCustosRepository } from './MovimentoCentroCustosRepository';
@@ -99,7 +100,9 @@ export class MovimentoBancarioRepository {
 	async getDetalhePagosBanco(mes: number, ano: number, contas: number[]): Promise<MovimentoDetalhado[]> {
 		// no account selected: the cell is 0 (the Fluxo loads no bank lines), so the detail is empty too
 		if (contas.length === 0) return [];
-		const contasSql = contas.length > 0 ? ` AND mb.idContaCorrente IN (${contas.map(() => '?').join(',')})` : '';
+		await garantirColunasFluxoFinanciamento(this.db);
+		const marcas = contas.map(() => '?').join(',');
+		const contasSql = ` AND mb.idContaCorrente IN (${marcas})`;
 		const { results } = await this.db
 			.prepare(
 				`SELECT mb.id, mb.dtMovimento, mb.historico, ABS(mb.valor) AS valor, f.numeroContrato,
@@ -112,18 +115,52 @@ export class MovimentoBancarioRepository {
 				   AND (mb.tipoMovimento = 'D' OR (mb.tipoMovimento IS NULL AND mb.valor < 0))
 				   AND CAST(strftime('%Y', mb.dtMovimento) AS INTEGER) = ?
 				   AND CAST(strftime('%m', mb.dtMovimento) AS INTEGER) = ?
+				   -- cheque especial: these lines are the use of the limit, it is paid by its parcela (below)
+				   AND NOT (COALESCE(f.modalidade, '') = 'ROTATIVO' AND COALESCE(f.idContaCorrente, 0) > 0)
 				   ${contasSql}
 				 ORDER BY mb.dtMovimento, mb.id`,
 			)
 			.bind(ano, mes + 1, ...contas)
 			.all();
-		return (results as any[]).map((row) => ({
+		const conta = (row: any) => row.responsavel || `${row.bancoNome || 'Banco'} - ${row.numConta || row.numCartao || '???'}`;
+		const linhas: MovimentoDetalhado[] = (results as any[]).map((row) => ({
 			id: row.id,
 			data: row.dtMovimento,
 			descricao: row.numeroContrato ? `${row.historico} · contrato ${row.numeroContrato}` : row.historico,
 			valor: Number(row.valor),
-			conta: row.responsavel || `${row.bancoNome || 'Banco'} - ${row.numConta || row.numCartao || '???'}`,
+			conta: conta(row),
 		}));
+		// Cheque especial paid in the month (liquidation of its parcela), in the account of the limit (utils/financiamentoNovo)
+		const pad = (n: number) => String(n).padStart(2, '0');
+		const inicio = `${ano}-${pad(mes + 1)}-01`;
+		const fim = mes === 11 ? `${ano + 1}-01-01` : `${ano}-${pad(mes + 2)}-01`;
+		const { results: rotativos } = await this.db
+			.prepare(
+				`SELECT pf.id, COALESCE(pf.dt_liquidacao, pf.dt_vencimento) AS data, ABS(pf.valor) AS valor, pf.numParcela,
+				        f.numeroContrato, cc.responsavel, cc.numConta, cc.numCartao, b.nome AS bancoNome
+				 FROM parcelaFinanciamento pf
+				 JOIN Financiamento f ON f.id = pf.idFinanciamento
+				 JOIN ContaCorrente cc ON cc.id = f.idContaCorrente
+				 LEFT JOIN Banco b ON b.id = cc.idBanco
+				 WHERE f.modalidade = 'ROTATIVO' AND f.idContaCorrente IN (${marcas})
+				   AND pf.status = 'Liquidado'
+				   AND substr(COALESCE(pf.dt_liquidacao, pf.dt_vencimento), 1, 10) >= ?
+				   AND substr(COALESCE(pf.dt_liquidacao, pf.dt_vencimento), 1, 10) < ?
+				 ORDER BY data, pf.id`,
+			)
+			.bind(...contas, inicio, fim)
+			.all();
+		for (const row of rotativos as any[]) {
+			linhas.push({
+				// negative: not a bank line (the modal only lists it)
+				id: -Number(row.id),
+				data: row.data,
+				descricao: `Liquidação do cheque especial · contrato ${row.numeroContrato}`,
+				valor: Number(row.valor),
+				conta: conta(row),
+			});
+		}
+		return linhas.sort((a, b) => String(a.data).slice(0, 10).localeCompare(String(b.data).slice(0, 10)));
 	}
 
 	private normalizeIncomingMovimento(movimento: MovimentoBancario): MovimentoBancario {
@@ -2046,10 +2083,15 @@ export class MovimentoBancarioRepository {
 		const inicio = `${ano}-${pad(mes + 1)}-01`;
 		const fim = mes === 11 ? `${ano + 1}-01-01` : `${ano}-${pad(mes + 2)}-01`;
 		const contratados = subtipo === 'contratados';
-		// "Créditos novos": renegotiations are not new credit, by origin or modalidade (utils/financiamentoNovo, like the cell)
+		// "Créditos novos": a renegotiation (by origin or modalidade) is new credit only for its valor liberado em conta
+		// (utils/financiamentoNovo, like the cell)
+		// both subtipos read idFinanciamentoOrigem and the columns of 23/12/2026
+		await garantirSchemaRenegociacao(this.db);
+		await garantirColunasFluxoFinanciamento(this.db);
 		const renegociacoes = contratados ? await new RenegociacaoRepository(this.db).listarParaSaldo() : [];
 		const filtro = contratados
-			? `f.dataContrato >= ? AND f.dataContrato < ? AND f.idFinanciamentoOrigem IS NULL AND COALESCE(f.modalidade, '') <> 'RENEGOCIACAO'`
+			? `f.dataContrato >= ? AND f.dataContrato < ?
+			   AND ((f.idFinanciamentoOrigem IS NULL AND COALESCE(f.modalidade, '') <> 'RENEGOCIACAO') OR COALESCE(f.valorLiberado, 0) > 0)`
 			: `pf.status = 'Liquidado' AND COALESCE(pf.dt_liquidacao, pf.dt_vencimento) >= ? AND COALESCE(pf.dt_liquidacao, pf.dt_vencimento) < ?`;
 
 		const { results } = await this.db
@@ -2057,12 +2099,14 @@ export class MovimentoBancarioRepository {
 				`
 				SELECT
 					f.id as idFinanciamento, f.numeroContrato, f.valor as valorFinanciamento, f.responsavel, f.dataContrato,
+					f.modalidade, f.idFinanciamentoOrigem, f.valorLiberado, f.idContaCorrente, cce.responsavel AS contaChequeEspecial,
 					p.nome as nomePessoa, b.nome as nomeBanco,
 					pf.id as idParcela, pf.numParcela, pf.valor as valorParcela, pf.dt_vencimento, pf.dt_liquidacao, pf.status
 				FROM Financiamento f
 				${contratados ? 'LEFT JOIN' : 'JOIN'} parcelaFinanciamento pf ON pf.idFinanciamento = f.id
 				LEFT JOIN Pessoa p ON f.idPessoa = p.id
 				LEFT JOIN Banco b ON f.idBanco = b.id
+				LEFT JOIN contaCorrente cce ON cce.id = f.idContaCorrente AND f.modalidade = 'ROTATIVO'
 				WHERE ${filtro}
 				ORDER BY b.nome, f.numeroContrato, pf.numParcela
 			`,
@@ -2137,7 +2181,14 @@ export class MovimentoBancarioRepository {
 					credor: row.nomeBanco || row.nomePessoa || 'Não identificado',
 					tomador: row.responsavel || undefined,
 					...(contratados
-						? { dataContrato: row.dataContrato ? String(row.dataContrato).slice(0, 10) : null, contas: contasPorContrato.get(Number(row.idFinanciamento)) ?? [] }
+						? {
+								dataContrato: row.dataContrato ? String(row.dataContrato).slice(0, 10) : null,
+								// cheque especial: the account of the limit; otherwise where the credits came in
+								contas: row.contaChequeEspecial ? [row.contaChequeEspecial] : contasPorContrato.get(Number(row.idFinanciamento)) ?? [],
+								modalidade: row.modalidade ?? null,
+								idFinanciamentoOrigem: row.idFinanciamentoOrigem ?? null,
+								valorLiberado: row.valorLiberado ?? null,
+							}
 						: {}),
 					parcelas: [],
 				});

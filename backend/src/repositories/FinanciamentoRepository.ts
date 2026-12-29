@@ -3,6 +3,8 @@ import { ParcelaFinanciamento } from "../models/ParcelaFinanciamento";
 import { garantirSemUso, plural } from "../utils/verificarUsoRegistro";
 import { garantirSchemaRenegociacao, RenegociacaoRepository } from "./RenegociacaoRepository";
 import { normalizarGarantia } from "../utils/matriculas";
+import { camposDoFluxo } from "../utils/financiamentoNovo";
+import { garantirColunasFluxoFinanciamento } from "./colunasFinanciamento";
 import type { RenegociacaoSaldoRow } from "../utils/saldoDevedor";
 import { infoRenegociacoes, type RenegociacaoRow } from "../utils/renegociacao";
 
@@ -132,6 +134,7 @@ export class FinanciamentoRepository {
 	async create(financiamento: Financiamento): Promise<number> {
 		try {
 			await this.ensureColumnsExist();
+			await garantirColunasFluxoFinanciamento(this.db);
 			const {
 				idBanco = null,
 				idPessoa = null,
@@ -151,13 +154,14 @@ export class FinanciamentoRepository {
 			} = financiamento;
 			// matrículas always in the same form ("2319, 21175"), so the report filters match exactly
 			const numeroGarantia = normalizarGarantia(garantiaInformada);
+			const { valorLiberado, idContaCorrente } = camposDoFluxo(financiamento, null);
 
 			console.log("Dados para inserção:", {
 				idBanco, idPessoa, responsavel, dataContrato, valor,
 				taxaJurosAnual, taxaJurosMensal, numeroContrato,
 				numeroGarantia, observacao, dataVencimentoPrimeiraParcela,
 				dataVencimentoUltimaParcela, totalJuros, modalidade,
-				nomeModalidadeParticular
+				nomeModalidadeParticular, valorLiberado, idContaCorrente
 			});
 
 			const bindValues = [
@@ -165,7 +169,7 @@ export class FinanciamentoRepository {
 				taxaJurosAnual, taxaJurosMensal, numeroContrato,
 				numeroGarantia, observacao, dataVencimentoPrimeiraParcela,
 				dataVencimentoUltimaParcela, totalJuros, modalidade,
-				nomeModalidadeParticular
+				nomeModalidadeParticular, valorLiberado, idContaCorrente
 			];
 
 			// Verificar se há valores undefined no array
@@ -181,9 +185,9 @@ export class FinanciamentoRepository {
 					taxaJurosAnual, taxaJurosMensal, numeroContrato,
 					numeroGarantia, observacao, dataVencimentoPrimeiraParcela,
 					dataVencimentoUltimaParcela, totalJuros, modalidade,
-					nomeModalidadeParticular
+					nomeModalidadeParticular, valorLiberado, idContaCorrente
 				)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			`).bind(...bindValues).run();
 
 			return meta.last_row_id;
@@ -196,6 +200,7 @@ export class FinanciamentoRepository {
 	async update(id: number, financiamento: Financiamento): Promise<void> {
 		try {
 			await this.ensureColumnsExist();
+			await garantirColunasFluxoFinanciamento(this.db);
 			const {
 				idBanco = null,
 				idPessoa = null,
@@ -240,6 +245,15 @@ export class FinanciamentoRepository {
 			if (!existing) {
 				throw new Error(`Financiamento com ID ${id} não encontrado`);
 			}
+			// a caller that does not send the new fields keeps what is saved
+			const { valorLiberado, idContaCorrente } = camposDoFluxo(
+				{
+					modalidade,
+					valorLiberado: financiamento.valorLiberado === undefined ? existing.valorLiberado : financiamento.valorLiberado,
+					idContaCorrente: financiamento.idContaCorrente === undefined ? existing.idContaCorrente : financiamento.idContaCorrente,
+				},
+				existing.idFinanciamentoOrigem ?? null,
+			);
 
 			const bindValues = [
 				idBanco,
@@ -257,6 +271,8 @@ export class FinanciamentoRepository {
 				totalJuros,
 				modalidade,
 				nomeModalidadeParticular,
+				valorLiberado,
+				idContaCorrente,
 				id
 			];
 
@@ -284,6 +300,8 @@ export class FinanciamentoRepository {
 					totalJuros = ?, 
 					modalidade = ?,
 					nomeModalidadeParticular = ?,
+					valorLiberado = ?,
+					idContaCorrente = ?,
 					atualizadoEm = CURRENT_TIMESTAMP
 				WHERE id = ?
 			`).bind(...bindValues).run();

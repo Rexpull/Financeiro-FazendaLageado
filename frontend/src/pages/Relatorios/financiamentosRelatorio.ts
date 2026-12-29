@@ -81,9 +81,37 @@ export const rotuloModalidade = (c: Pick<ContratoRelatorioFinanciamentos, 'modal
 
 export const situacaoLiquidado = (l: Pick<LinhaContrato, 'contrato' | 'quitado' | 'renegociado'>) => {
 	// renegotiated into another contract: what was left to pay went there, so it is not "Quitado"
-	if (l.renegociado) return `Renegociado em ${formatarDataISO(l.contrato.renegociadoEm)}`;
+	if (l.renegociado) return `Liquidado por renegociação em ${formatarDataISO(l.contrato.renegociadoEm)}`;
 	return l.quitado ? `Quitado em ${formatarDataISO(l.contrato.dataQuitacao)}` : 'Amortizado';
 };
+
+/**
+ * Renegotiation marks of a contract (client, 23/12/2026): "Contrato de renegociação" (with the previous contract)
+ * and "Liquidado por renegociação" (with the new one). `idAlvo` = contract to open when the link is clicked.
+ */
+export function marcasRenegociacao(
+	c: Pick<
+		ContratoRelatorioFinanciamentos,
+		'deRenegociacao' | 'idFinanciamentoOrigem' | 'numeroContratoOrigem' | 'renegociadoEm' | 'idFinanciamentoNovo' | 'numeroContratoNovo'
+	>,
+): Array<{ texto: string; idAlvo?: number; link?: string }> {
+	const marcas: Array<{ texto: string; idAlvo?: number; link?: string }> = [];
+	if (c.deRenegociacao) {
+		marcas.push(
+			c.idFinanciamentoOrigem
+				? { texto: 'Contrato de renegociação', idAlvo: c.idFinanciamentoOrigem, link: `ver anterior: ${c.numeroContratoOrigem || 'contrato'}` }
+				: { texto: 'Contrato de renegociação' },
+		);
+	}
+	if (c.renegociadoEm) {
+		marcas.push(
+			c.idFinanciamentoNovo
+				? { texto: 'Liquidado por renegociação', idAlvo: c.idFinanciamentoNovo, link: `ver novo: ${c.numeroContratoNovo || 'contrato'}` }
+				: { texto: 'Liquidado por renegociação' },
+		);
+	}
+	return marcas;
+}
 
 /** [inicio, fim) of the period whose payments are highlighted (AAAA-MM-DD, fim exclusive). */
 export type PeriodoPago = { inicio: string; fim: string };

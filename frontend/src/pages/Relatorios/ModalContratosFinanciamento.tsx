@@ -24,7 +24,11 @@ export type ConteudoModalContratos = {
 };
 
 /** Contracts behind a value of the report (KPI, tomador or chart bar), with expandable parcelas. */
-const ModalContratosFinanciamento: React.FC<{ conteudo: ConteudoModalContratos | null; onClose: () => void }> = ({ conteudo, onClose }) => {
+const ModalContratosFinanciamento: React.FC<{
+	conteudo: ConteudoModalContratos | null;
+	onClose: () => void;
+	onVerContrato?: (idFinanciamento: number) => void;
+}> = ({ conteudo, onClose, onVerContrato }) => {
 	const total = conteudo ? (conteudo.colunaValor ? somaValores(conteudo.linhas) : somaValores(conteudo.linhas.map((l) => ({ valor: l.contrato.valorVincendo })))) : 0;
 	const [modo, setModo] = useState<'vencimento' | 'contrato'>('vencimento');
 	// Every opening starts by due date
@@ -80,6 +84,7 @@ const ModalContratosFinanciamento: React.FC<{ conteudo: ConteudoModalContratos |
 								colunaValor={conteudo.colunaValor}
 								mostrarSituacao={conteudo.mostrarSituacao}
 								periodoPago={conteudo.periodoPago}
+								onVerContrato={onVerContrato}
 								vazio="Nenhum contrato."
 							/>
 						)}

@@ -1,4 +1,5 @@
 import { CaixaRepository } from './CaixaRepository';
+import { garantirColunasFluxoFinanciamento } from './colunasFinanciamento';
 import { hojeISO } from '../utils/relatorioFinanciamentos';
 import { normalizarGarantia } from '../utils/matriculas';
 import {
@@ -228,6 +229,7 @@ export class RenegociacaoRepository {
 	 */
 	async renegociar(id: number, dados: RenegociacaoValidada, hoje: string = hojeISO()): Promise<ResultadoRenegociacao> {
 		await this.ensureSchema();
+		await garantirColunasFluxoFinanciamento(this.db);
 		// caixaParcelaConsiderada is cleaned in the same batch: make sure it exists
 		await new CaixaRepository(this.db).ensureTables();
 
@@ -418,8 +420,8 @@ export class RenegociacaoRepository {
 						`INSERT INTO Financiamento (
 							idBanco, idPessoa, responsavel, dataContrato, valor, taxaJurosAnual, taxaJurosMensal, numeroContrato,
 							numeroGarantia, observacao, dataVencimentoPrimeiraParcela, dataVencimentoUltimaParcela, totalJuros,
-							modalidade, nomeModalidadeParticular, idFinanciamentoOrigem
-						 ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+							modalidade, nomeModalidadeParticular, idFinanciamentoOrigem, valorLiberado
+						 ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 					)
 					.bind(
 						idBanco,
@@ -437,6 +439,7 @@ export class RenegociacaoRepository {
 						modalidade,
 						nomeParticular,
 						id,
+						novoContrato.valorLiberado ?? null,
 					),
 			);
 			// D1 runs the batch as one transaction with no interleaving: the newest contract whose origin is

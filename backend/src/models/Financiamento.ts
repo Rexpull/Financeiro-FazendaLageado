@@ -24,6 +24,11 @@ export interface Financiamento {
   modalidade?: 'INVESTIMENTO' | 'CUSTEIO' | 'PARTICULAR' | 'RENEGOCIACAO' | 'ROTATIVO' | null;
   nomeModalidadeParticular?: string | null;
 
+  /** Renegotiation: "valor do crédito novo liberado em conta" — the only part that enters the Fluxo as new credit */
+  valorLiberado?: number | null;
+  /** Rotativo: account of the limit (cheque especial); paid by its parcela in this account (utils/financiamentoNovo) */
+  idContaCorrente?: number | null;
+
   criadoEm?: string;
   atualizadoEm?: string;
 

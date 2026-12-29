@@ -268,6 +268,8 @@ export interface DadosNovoContrato {
 	nomeModalidadeParticular: string;
 	numeroGarantia: string;
 	observacao: string;
+	/** Valor do crédito novo liberado em conta (optional): the only part that enters the Fluxo as new credit */
+	valorLiberado?: number | null;
 }
 
 export interface DadosAditivo {
@@ -309,6 +311,7 @@ export function montarPayload(tipo: TipoRenegociacao, linhas: LinhaParcela[], da
 			nomeModalidadeParticular: n.modalidade === 'PARTICULAR' ? textoOuNull(n.nomeModalidadeParticular) : null,
 			numeroGarantia: textoOuNull(n.numeroGarantia),
 			observacao: textoOuNull(n.observacao),
+			valorLiberado: n.valorLiberado != null && n.valorLiberado > 0 ? n.valorLiberado : null,
 		},
 		parcelas,
 	};

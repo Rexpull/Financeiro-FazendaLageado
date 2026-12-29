@@ -75,7 +75,9 @@ export class RelatorioFinanciamentosRepository {
           b.nome AS banco,
           p.nome AS pessoa,
           rn.dataRenegociacao AS renegociadoEm,
-          fn.numeroContrato AS numeroContratoNovo
+          rn.idFinanciamentoNovo,
+          fn.numeroContrato AS numeroContratoNovo,
+          fo.numeroContrato AS numeroContratoOrigem
         FROM Financiamento f
         LEFT JOIN Banco b ON f.idBanco = b.id
         LEFT JOIN Pessoa p ON f.idPessoa = p.id
@@ -86,6 +88,7 @@ export class RelatorioFinanciamentosRepository {
           ORDER BY r.dataRenegociacao DESC, r.id DESC LIMIT 1
         )
         LEFT JOIN Financiamento fn ON fn.id = rn.idFinanciamentoNovo
+        LEFT JOIN Financiamento fo ON fo.id = f.idFinanciamentoOrigem
       `).all<ContratoRow>(),
       this.db.prepare(`
         SELECT id, idFinanciamento, numParcela, valor, status, dt_vencimento, dt_liquidacao

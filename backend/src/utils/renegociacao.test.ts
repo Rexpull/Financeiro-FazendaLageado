@@ -39,6 +39,22 @@ describe('validarRenegociacao', () => {
 		expect(r.ok && r.dados.novoContrato).toMatchObject({ numeroContrato: 'N-1', modalidade: 'CUSTEIO', idBanco: null, idPessoa: null });
 	});
 
+	it('novo contrato: crédito novo liberado em conta opcional, em centavos; zero ou vazio vira nulo (23/12/2026)', () => {
+		const novo = (valorLiberado: unknown) => {
+			const r = validarRenegociacao({
+				tipo: 'NOVO_CONTRATO',
+				novoContrato: { numeroContrato: 'N-1', dataContrato: '2026-10-15', valor: 100, valorLiberado },
+				parcelas,
+			});
+			return r.ok ? r.dados.novoContrato?.valorLiberado : 'erro';
+		};
+		expect(novo(25000.555)).toBe(25000.56);
+		expect(novo('1500.5')).toBe(1500.5);
+		expect(novo(0)).toBeNull();
+		expect(novo('')).toBeNull();
+		expect(novo(undefined)).toBeNull();
+	});
+
 	it('recusa dados incompletos com mensagens para o cliente', () => {
 		const erro = (b: unknown) => {
 			const r = validarRenegociacao(b);
@@ -120,7 +136,7 @@ describe('regras auxiliares', () => {
 });
 
 describe('relatório: contrato renegociado', () => {
-	it('sem parcelas a vencer não é ativo nem quitado; com parcela paga no período conta como renegociado', () => {
+	it('sem parcelas a vencer não é ativo nem quitado; renegociado no período entra nos liquidados, com ou sem parcela paga (23/12/2026)', () => {
 		const contratos = [
 			{ id: 1, numeroContrato: 'A', responsavel: 'GFS', dataContrato: '2025-01-01', valor: 100, renegociadoEm: '2026-05-10', numeroContratoNovo: 'B' },
 			{ id: 3, numeroContrato: 'C', responsavel: 'GFS', dataContrato: '2025-01-01', valor: 100, renegociadoEm: '2026-05-10' },
@@ -130,8 +146,38 @@ describe('relatório: contrato renegociado', () => {
 		expect(r.contratos[0]).toMatchObject({ ativo: false, renegociadoEm: '2026-05-10', numeroContratoNovo: 'B', dataQuitacao: undefined });
 		expect(r.contratos[1]).toMatchObject({ ativo: false, renegociadoEm: '2026-05-10' });
 		expect(r.ativos.quantidade).toBe(0);
-		expect(r.liquidados).toMatchObject({ quantidade: 1, quitados: 0, amortizados: 0, renegociados: 1 });
-		expect(r.liquidados.contratos).toEqual([{ idFinanciamento: 1, valor: 50, quitado: false, renegociado: true }]);
+		expect(r.liquidados).toMatchObject({ quantidade: 2, quitados: 0, amortizados: 0, renegociados: 2 });
+		expect(r.liquidados.contratos).toEqual([
+			{ idFinanciamento: 1, valor: 50, quitado: false, renegociado: true },
+			{ idFinanciamento: 3, valor: 0, quitado: false, renegociado: true },
+		]);
+	});
+
+	it('renegociado fora do período e sem parcela paga nele não entra nos liquidados', () => {
+		const contratos = [{ id: 3, numeroContrato: 'C', responsavel: 'GFS', dataContrato: '2025-01-01', valor: 100, renegociadoEm: '2025-05-10' }];
+		const r = montarRelatorioFinanciamentos(contratos, [], { ano: 2026 }, '2026-10-29');
+		expect(r.liquidados.quantidade).toBe(0);
+	});
+
+	it('contratados incluem o contrato de renegociação, com o contrato anterior; o anterior aponta para o novo (23/12/2026)', () => {
+		const contratos = [
+			{ id: 1, numeroContrato: 'A', responsavel: 'GFS', dataContrato: '2025-01-01', valor: 100, renegociadoEm: '2026-05-10', idFinanciamentoNovo: 2, numeroContratoNovo: 'B' },
+			{ id: 2, numeroContrato: 'B', responsavel: 'GFS', dataContrato: '2026-05-10', valor: 90, idFinanciamentoOrigem: 1, numeroContratoOrigem: 'A' },
+			{ id: 4, numeroContrato: 'D', responsavel: 'GFS', dataContrato: '2026-06-01', valor: 300, modalidade: 'RENEGOCIACAO' },
+			{ id: 5, numeroContrato: 'E', responsavel: 'GFS', dataContrato: '2026-07-01', valor: 200, modalidade: 'CUSTEIO' },
+		];
+		const aberta = (id: number, idFinanciamento: number, valor: number) => ({ id, idFinanciamento, numParcela: 1, valor, status: 'Aberto', dt_vencimento: '2027-05-10', dt_liquidacao: null });
+		const r = montarRelatorioFinanciamentos(contratos, [aberta(1, 2, 95), aberta(2, 4, 310), aberta(3, 5, 210)], { ano: 2026 }, '2026-10-29');
+		expect(r.contratados.contratos.map((c) => c.idFinanciamento).sort()).toEqual([2, 4, 5]);
+		const porId = new Map(r.contratos.map((c) => [c.idFinanciamento, c]));
+		expect(porId.get(2)).toMatchObject({ deRenegociacao: true, idFinanciamentoOrigem: 1, numeroContratoOrigem: 'A' });
+		expect(porId.get(4)).toMatchObject({ deRenegociacao: true });
+		expect(porId.get(4)?.idFinanciamentoOrigem).toBeUndefined();
+		expect(porId.get(5)?.deRenegociacao).toBeUndefined();
+		expect(porId.get(1)).toMatchObject({ renegociadoEm: '2026-05-10', idFinanciamentoNovo: 2, numeroContratoNovo: 'B' });
+		// the chart keeps its rule (Dashboard): a contract born from the renegotiation screen is not new debt
+		const novos = r.graficos.novosXLiquidados.flatMap((m) => m.novos.contratos.map((c) => c.idFinanciamento));
+		expect(novos).not.toContain(2);
 	});
 });
 

@@ -32,6 +32,8 @@ export type NovoContratoRenegociacao = {
 	nomeModalidadeParticular: string | null;
 	numeroGarantia: string | null;
 	observacao: string | null;
+	/** Valor do crédito novo liberado em conta: the only part of a renegotiation that is new credit (23/12/2026) */
+	valorLiberado: number | null;
 };
 
 export type CondicoesAditivo = {
@@ -250,6 +252,7 @@ export function validarRenegociacao(body: unknown): Resultado<RenegociacaoValida
 				nomeModalidadeParticular: texto(n.nomeModalidadeParticular),
 				numeroGarantia: texto(n.numeroGarantia),
 				observacao: texto(n.observacao),
+				valorLiberado: (numeroOpcional(n.valorLiberado) ?? 0) > 0 ? Math.round((numeroOpcional(n.valorLiberado) as number) * 100) / 100 : null,
 			},
 			parcelas,
 		},

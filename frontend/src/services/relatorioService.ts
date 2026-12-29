@@ -227,6 +227,12 @@ export interface ContratoRelatorioFinanciamentos {
 	/** Closed by renegotiation into another contract (nothing left to pay here): never "Quitado" */
 	renegociadoEm?: string;
 	numeroContratoNovo?: string;
+	idFinanciamentoNovo?: number;
+	/** Contrato de renegociação (renegotiation screen or modalidade RENEGOCIACAO) */
+	deRenegociacao?: boolean;
+	/** Previous contract, when born from the renegotiation screen */
+	idFinanciamentoOrigem?: number;
+	numeroContratoOrigem?: string;
 	parcelas: ParcelaRelatorioFinanciamentos[];
 }
 

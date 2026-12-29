@@ -242,6 +242,20 @@ const RelatorioFinanciamentos: React.FC = () => {
 		setModal({ ...resto, linhas: linhasDe(dados.contratos, refs) });
 	};
 
+	// Renegotiation link (previous / new contract): opens that contract with its parcelas
+	const verContrato = (id: number) => {
+		const c = dados?.contratos.find((x) => x.idFinanciamento === id);
+		if (!c) {
+			toast.info('Esse contrato não aparece com os filtros atuais (tomador, banco, modalidade...).');
+			return;
+		}
+		abrir({
+			titulo: `Contrato ${c.numeroContrato || 'sem número'}`,
+			dica: c.renegociadoEm ? 'Contrato liquidado por renegociação.' : c.deRenegociacao ? 'Contrato de renegociação.' : 'Contrato e suas parcelas.',
+			refs: [{ idFinanciamento: id, valor: c.valorVincendo }],
+		});
+	};
+
 	// ---- Excel: the view on the screen (+ its chart, if shown), same filters, plus the parcelas ----
 	const descricaoFiltros = (d: RelatorioFinanciamentosData): Array<[string, string]> => {
 		const usaPeriodo = VISOES.find((v) => v.id === visao)?.usaPeriodo;
@@ -463,7 +477,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 				</Kpis>
 				{mostrarGrafico && graficoCompromissos(d)}
 				{blocoTabela(
-					<TabelaContratosFinanciamento linhas={linhasDe(d.contratos, d.ativos.contratos)} vazio={vazio('Nenhum contrato com parcelas a pagar.')} topoCabecalho={alturaBarra} />,
+					<TabelaContratosFinanciamento onVerContrato={verContrato} linhas={linhasDe(d.contratos, d.ativos.contratos)} vazio={vazio('Nenhum contrato com parcelas a pagar.')} topoCabecalho={alturaBarra} />,
 				)}
 			</>
 		);
@@ -471,7 +485,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 
 	const visaoContratados = (d: RelatorioFinanciamentosData) => {
 		const abrirContratados = () =>
-			abrir({ titulo: `Contratados em ${intervalo.rotulo}`, dica: 'Contratos assinados no período que ainda têm parcelas a pagar.', refs: d.contratados.contratos });
+			abrir({ titulo: `Contratados em ${intervalo.rotulo}`, dica: 'Contratos assinados no período que ainda têm parcelas a pagar, inclusive os de renegociação.', refs: d.contratados.contratos });
 		return (
 			<>
 				{cabecalho(`Contratos assinados de ${datasPeriodo} que ainda têm parcelas a pagar`)}
@@ -482,7 +496,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 				</Kpis>
 				{mostrarGrafico && graficoNovosXLiquidados(d)}
 				{blocoTabela(
-					<TabelaContratosFinanciamento
+					<TabelaContratosFinanciamento onVerContrato={verContrato}
 						linhas={linhasDe(d.contratos, d.contratados.contratos)}
 						vazio={vazio(`Nenhum contrato assinado em ${intervalo.rotulo} com parcelas a pagar.`)}
 						topoCabecalho={alturaBarra}
@@ -535,7 +549,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 				</Kpis>
 				{mostrarGrafico && graficoNovosXLiquidados(d)}
 				{blocoTabela(
-					<TabelaContratosFinanciamento
+					<TabelaContratosFinanciamento onVerContrato={verContrato}
 						linhas={linhasDe(d.contratos, l.contratos)}
 						colunaValor="Pago no período"
 						mostrarSituacao
@@ -675,7 +689,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 					<Kpi rotulo="Mais antiga" valor={maisAntiga ? formatarDataISO(maisAntiga) : '—'} detalhe="vencimento da parcela mais atrasada" />
 				</Kpis>
 				{blocoTabela(
-					<TabelaContratosFinanciamento
+					<TabelaContratosFinanciamento onVerContrato={verContrato}
 						linhas={linhas}
 						colunaValor="Em atraso"
 						vazio={vazio(algumFiltro ? 'Nenhum contrato em atraso com estes filtros.' : 'Nenhum contrato em atraso. Todas as parcelas vencidas estão pagas.')}
@@ -743,7 +757,7 @@ const RelatorioFinanciamentos: React.FC = () => {
 				)}
 			</div>
 
-			<ModalContratosFinanciamento conteudo={modal} onClose={() => setModal(null)} />
+			<ModalContratosFinanciamento conteudo={modal} onClose={() => setModal(null)} onVerContrato={verContrato} />
 		</div>
 	);
 };

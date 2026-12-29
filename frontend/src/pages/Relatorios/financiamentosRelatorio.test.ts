@@ -18,6 +18,7 @@ import {
 	somarPorContrato,
 	somaValores,
 	situacaoLiquidado,
+	marcasRenegociacao,
 	textoParcelas,
 	pagaNoPeriodo,
 	pagamentoDaParcela,
@@ -95,11 +96,27 @@ describe('linhasDe / somarPorContrato', () => {
 		expect(situacaoLiquidado(l[0])).toBe('Quitado em 01/02/2026');
 	});
 
-	it('contrato renegociado em outro aparece como "Renegociado", não como quitado', () => {
+	it('contrato renegociado em outro aparece como "Liquidado por renegociação", não como quitado (23/12/2026)', () => {
 		const renegociado = contrato({ idFinanciamento: 7, ativo: false, renegociadoEm: '2026-10-15', numeroContratoNovo: 'C-8' });
 		const [l] = linhasDe([renegociado], [{ idFinanciamento: 7, valor: 50, quitado: false, renegociado: true }]);
 		expect(l).toMatchObject({ valor: 50, quitado: false, renegociado: true });
-		expect(situacaoLiquidado(l)).toBe('Renegociado em 15/10/2026');
+		expect(situacaoLiquidado(l)).toBe('Liquidado por renegociação em 15/10/2026');
+	});
+
+	it('marcas de renegociação: contrato novo aponta para o anterior e o anterior para o novo', () => {
+		expect(marcasRenegociacao({ deRenegociacao: true, idFinanciamentoOrigem: 7, numeroContratoOrigem: 'C-7' })).toEqual([
+			{ texto: 'Contrato de renegociação', idAlvo: 7, link: 'ver anterior: C-7' },
+		]);
+		// registered by hand as RENEGOCIACAO: no previous contract to open
+		expect(marcasRenegociacao({ deRenegociacao: true })).toEqual([{ texto: 'Contrato de renegociação' }]);
+		expect(marcasRenegociacao({ renegociadoEm: '2026-10-15', idFinanciamentoNovo: 8, numeroContratoNovo: 'C-8' })).toEqual([
+			{ texto: 'Liquidado por renegociação', idAlvo: 8, link: 'ver novo: C-8' },
+		]);
+		// renegotiated twice: new of one, old of the next
+		expect(
+			marcasRenegociacao({ deRenegociacao: true, idFinanciamentoOrigem: 7, numeroContratoOrigem: 'C-7', renegociadoEm: '2026-11-01', idFinanciamentoNovo: 9, numeroContratoNovo: 'C-9' }).map((m) => m.texto),
+		).toEqual(['Contrato de renegociação', 'Liquidado por renegociação']);
+		expect(marcasRenegociacao({})).toEqual([]);
 	});
 
 	it('soma barras contrato a contrato, em centavos, maior primeiro', () => {

@@ -158,6 +158,36 @@ test.describe('Fluxo de Caixa: novo visual', () => {
 		await expect(modal).toContainText('Total do mês: R$ 900,00');
 	});
 
+	test('detalhe dos novos separa os contratos por conta e a renegociação vale só o crédito liberado (23/12/2026)', async ({ page }) => {
+		await instalar(page);
+		const parcela = (id: number, valor: number) => ({ id, numParcela: 1, valor, dt_vencimento: `${ANO + 1}-01-10`, status: 'Aberto' });
+		await page.route(`${MOCK_ORIGIN}/api/fluxoCaixa/detalhar**`, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify([
+					{ id: 7, numeroContrato: 'ST-7', valorTotal: 800, credor: 'Santander', dataContrato: `${ANO}-11-05`, contas: ['SANTANDER RLF'], parcelas: [parcela(70, 900)] },
+					{ id: 8, numeroContrato: 'REN-8', valorTotal: 630000, credor: 'BB', dataContrato: `${ANO}-11-08`, contas: ['BB GFS'], modalidade: 'RENEGOCIACAO', valorLiberado: 100, parcelas: [parcela(80, 740000)] },
+				]),
+			}),
+		);
+		await page.goto('/relatorios/fluxo-de-caixa');
+		await linhaMes(page, 'Nov').getByRole('button', { name: /^900$/ }).click();
+		const modal = page.locator('.ReactModal__Content', { hasText: `Financiamentos novos — Nov/${ANO}` });
+		const abas = modal.getByRole('tab');
+		await expect(abas).toHaveText(['BB GFS', 'SANTANDER RLF']);
+		// first tab: BB GFS, with the renegotiation counting only the 100 liberado em conta
+		await expect(modal.locator('tr', { hasText: 'REN-8' })).toContainText('renegociação: só o crédito liberado em conta');
+		await expect(modal.locator('tr', { hasText: 'REN-8' }).locator('td').last()).toHaveText('100,00');
+		await expect(modal.locator('tr', { hasText: 'ST-7' })).toHaveCount(0);
+		await expect(modal).toContainText('Total da conta: R$ 100,00');
+		await modal.getByRole('tab', { name: 'SANTANDER RLF' }).click();
+		await expect(modal.locator('tr', { hasText: 'ST-7' }).locator('td').last()).toHaveText('800,00');
+		await expect(modal.locator('tr', { hasText: 'REN-8' })).toHaveCount(0);
+		await expect(modal).toContainText('Total da conta: R$ 800,00');
+		await expect(modal).toContainText('Total do mês: R$ 900,00');
+	});
+
 	test('o saldo inicial de qualquer mês pode ser editado (inclusive negativo) e voltar ao do mês anterior', async ({ page }) => {
 		const { puts } = await instalar(page);
 		await page.goto('/relatorios/fluxo-de-caixa');

@@ -106,6 +106,7 @@ const ModalRenegociacao: React.FC<Props> = ({ isOpen, onClose, onSaved, financia
 	const [responsavel, setResponsavel] = useState('');
 	const [valorNovo, setValorNovo] = useState('');
 	const [taxaNovo, setTaxaNovo] = useState('');
+	const [liberadoNovo, setLiberadoNovo] = useState('');
 	const [modalidade, setModalidade] = useState('RENEGOCIACAO');
 	const [nomeParticular, setNomeParticular] = useState('');
 	const [garantia, setGarantia] = useState('');
@@ -151,6 +152,7 @@ const ModalRenegociacao: React.FC<Props> = ({ isOpen, onClose, onSaved, financia
 		setResponsavel(financiamento.responsavel ?? '');
 		setValorNovo('');
 		setTaxaNovo('');
+		setLiberadoNovo('');
 		setModalidade('RENEGOCIACAO');
 		setNomeParticular('');
 		setGarantia(financiamento.numeroGarantia ?? '');
@@ -336,6 +338,7 @@ const ModalRenegociacao: React.FC<Props> = ({ isOpen, onClose, onSaved, financia
 				nomeModalidadeParticular: nomeParticular,
 				numeroGarantia: garantia,
 				observacao: observacaoNovo,
+				valorLiberado: liberadoNovo.trim() ? lerDinheiro(liberadoNovo) : null,
 			},
 		});
 		try {
@@ -605,6 +608,9 @@ const ModalRenegociacao: React.FC<Props> = ({ isOpen, onClose, onSaved, financia
 											},
 											{ invalido: !!erros.valorNovo },
 										)}
+									</Campo>
+									<Campo id="ren-liberado" rotulo="Crédito novo liberado em conta">
+										{dinheiro('ren-liberado', liberadoNovo, setLiberadoNovo, { placeholder: 'Em branco se não entrou dinheiro novo' })}
 									</Campo>
 									<Campo id="ren-taxa" rotulo="Taxa (% a.a.)" erro={erros.taxaNovo}>
 										<input
